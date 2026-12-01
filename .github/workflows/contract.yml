@@ -35,13 +35,13 @@ jobs:
       - name: Check the compose file
         run: python tools/verify_compose.py
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
       - name: Build JOB-DISPATCHER
         run: cd job-dispatcher && go build -o ../job-dispatcher-bin .
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@33280e014b87ec2afd73c872fdd38a9ebebf4df9 # stable
       - name: Run the chain against it
         env:
           HYDRA_UMC_JOB_DISPATCHER_BIN: ${{ github.workspace }}/job-dispatcher-bin
