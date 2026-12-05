@@ -24,6 +24,7 @@ pub struct FileConfig {
     pub job_events: Option<JobEventsSection>,
     pub health_grpc: Option<HealthGrpcSection>,
     pub metrics: Option<MetricsSection>,
+    pub grasp_verification: Option<crate::grasp::GraspSection>,
     pub takeover: Option<TakeoverSection>,
     /// The watched node (the name NODE-HEALING dials, usually a service) -> the robot id the missions were dispatched with. Without it a node is its own robot.
     pub node_robots: Option<std::collections::BTreeMap<String, String>>,

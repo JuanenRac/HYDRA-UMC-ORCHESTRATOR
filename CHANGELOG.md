@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **A grasp step reads the gripper telemetry of the robot and asks the planner whether the grip worked (off by default):** with `grasp_verification.enabled` in the configuration file, `POST /missions/{id}/grasp-verify` reads from HYDRA-UMC-DATALAKE the readings of the robot that holds the mission, taken after the grip and not older than `max_age_ms`, and sends them to `POST /grasp/verify` of HYDRA-UMC-SEMANTIC-PLANNER. A missing, old or unreadable reading, a service that does not answer or a mission that changed meanwhile is `unverified` with the action `stop`; the step changes no mission and moves nothing. Tested with stand-in services (evidence: simulator).
 - **A global stop can also hold the queue of the job dispatcher:** with `estop.hold_dispatcher_url` (and `hold_dispatcher_token_env`) in the configuration file, `POST /estop` asks `POST /dispatch/hold` of HYDRA-UMC-JOB-DISPATCHER at the same time as it calls the server, repeats it until it is confirmed and reports it as `dispatcher`; releasing here releases nothing there. Not set by default. The contract is the fixture of HYDRA-UMC-SDK. Tests added.
 
 ## [0.2.9] - Built again with the Rust compiler of the CM5

@@ -94,6 +94,9 @@ pub struct AppState {
     pub metrics: bool,
     /// watched node -> robot id (`node_robots` of the configuration file); a node that is not in it is its own robot
     pub node_robots: std::collections::BTreeMap<String, String>,
+    /// the grasp step; `None` leaves the route unknown
+    pub grasp: Option<crate::grasp::GraspConfig>,
+    pub grasp_gate: crate::grasp::Gate,
 }
 
 /// How the HTTP surface is protected. The default - no token, attempt
@@ -136,6 +139,8 @@ pub struct ServerOptions {
     pub metrics: bool,
     /// watched node -> robot id (`node_robots` of the configuration file); a node that is not in it is its own robot
     pub node_robots: std::collections::BTreeMap<String, String>,
+    /// `POST /missions/{id}/grasp-verify` exists only with this (see `grasp.rs`; off by default)
+    pub grasp: Option<crate::grasp::GraspConfig>,
 }
 
 /// Request bodies here are a few dozen bytes; anything past this is refused
@@ -351,6 +356,8 @@ pub fn run(
         job_event_counters: crate::job_events::JobEventCounters::default(),
         job_events_seen: Mutex::new(crate::job_events::SeenEvents::default()),
         verify_takeover: !options.trust_takeover_proofs,
+        grasp: options.grasp,
+        grasp_gate: Default::default(),
     });
 
     // kept alive until `serve` below returns: dropping the handle would stop the service
@@ -518,6 +525,10 @@ fn serve(server: &Server, state: &AppState) {
             (Method::Post, ["missions", id, "fail"]) => {
                 let raw = body_or_reply!(request);
                 handle_fail(request, state, id, &raw);
+            }
+            (Method::Post, ["missions", id, "grasp-verify"]) if state.grasp.is_some() => {
+                let raw = body_or_reply!(request);
+                handle_grasp_verify(request, state, id, &raw);
             }
             (Method::Get, ["replica"]) => handle_replica(request, state, &url),
             (Method::Post, ["replica", "takeover"]) => {
@@ -1308,6 +1319,75 @@ fn handle_dispatch(request: tiny_http::Request, state: &AppState, id: &str, raw:
 /// using whichever robot Job-Dispatcher's real algorithm assigned it -
 /// never a caller-supplied node the way `POST /missions/:id/dispatch`
 /// (manual override, kept unchanged above) still takes one directly.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GraspRequest {
+    /// when the gripper closed, in Unix milliseconds: only readings taken from then on count
+    #[serde(rename = "grippedAtMs")]
+    gripped_at_ms: u64,
+}
+
+/// The grasp step of a mission in progress (see `grasp.rs`). It answers a verdict and changes nothing.
+fn handle_grasp_verify(request: tiny_http::Request, state: &AppState, id: &str, raw: &str) {
+    let Some(config) = &state.grasp else {
+        write_json(request, 404, &json!({"error": "not found"}));
+        return;
+    };
+    let Ok(asked) = serde_json::from_str::<GraspRequest>(raw) else {
+        write_json(
+            request,
+            400,
+            &json!({"error": "the body must be {\"grippedAtMs\": <Unix milliseconds>}"}),
+        );
+        return;
+    };
+    let held = || {
+        let registry = state.registry.lock().unwrap();
+        registry.get(id).map(|m| (m.state.clone(), m.attempt))
+    };
+    let before = held();
+    let node = match &before {
+        None => {
+            write_json(
+                request,
+                404,
+                &json!({"error": format!("no mission {id:?}")}),
+            );
+            return;
+        }
+        Some((crate::mission::MissionState::InProgress { node }, _)) => node.clone(),
+        Some(_) => {
+            write_json(
+                request,
+                409,
+                &json!({"error": "only a mission in progress has a grip to verify"}),
+            );
+            return;
+        }
+    };
+    let Some(_pass) = state.grasp_gate.enter() else {
+        write_json(
+            request,
+            409,
+            &json!({"error": "another grasp is being verified"}),
+        );
+        return;
+    };
+    let mut verdict =
+        crate::grasp::verify(config, &node, asked.gripped_at_ms, &crate::logging::now_ms);
+    // what was read belongs to the robot that held the mission then; a mission that moved on, or a stop, voids it
+    if held() != before || state.estop.engaged() {
+        verdict.verdict = "unverified";
+        verdict.action = "stop";
+        verdict.reasons = vec!["mission_changed_or_stopped".to_string()];
+    }
+    write_json(
+        request,
+        200,
+        &json!({"mission": id, "node": node, "verdict": verdict.verdict, "action": verdict.action, "reasons": verdict.reasons, "readings": verdict.readings}),
+    );
+}
+
 fn handle_auto_dispatch(request: tiny_http::Request, state: &AppState, id: &str) {
     if state.estop.engaged() {
         write_json(
@@ -2259,6 +2339,40 @@ mod tests {
             seen.push(r);
         }
         seen
+    }
+
+    #[test]
+    fn the_grasp_step_is_unknown_when_off_and_never_verifies_without_telemetry() {
+        let port = start_test_server();
+        post(port, "/missions", r#"{"id":"m1"}"#);
+        assert_eq!(post(port, "/missions/m1/grasp-verify", "{}").0, 404);
+
+        let options = ServerOptions {
+            grasp: Some(crate::grasp::GraspConfig {
+                planner_url: "http://127.0.0.1:1".into(),
+                planner_token: None,
+                datalake_url: "http://127.0.0.1:1".into(),
+                datalake_token: None,
+                kind: "gripper_state".into(),
+                fields: vec!["vacuum_kpa".into()],
+                sources: Default::default(),
+                max_age_ms: 500,
+                timeout: std::time::Duration::from_millis(500),
+            }),
+            ..ServerOptions::default()
+        };
+        let port = start_test_server_with(None, options);
+        post(port, "/missions", r#"{"id":"m1"}"#);
+        let body = format!(r#"{{"grippedAtMs":{}}}"#, crate::logging::now_ms());
+        assert_eq!(post(port, "/missions/nope/grasp-verify", &body).0, 404);
+        assert_eq!(post(port, "/missions/m1/grasp-verify", &body).0, 409);
+        post(port, "/missions/m1/dispatch", r#"{"node":"arm-1"}"#);
+        post(port, "/missions/m1/start", "");
+        assert_eq!(post(port, "/missions/m1/grasp-verify", "{}").0, 400);
+        let (status, answer) = post(port, "/missions/m1/grasp-verify", &body);
+        assert_eq!(status, 200);
+        assert!(answer.contains(r#""verdict":"unverified""#), "{answer}");
+        assert!(answer.contains(r#""action":"stop""#), "{answer}");
     }
 
     fn request(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
