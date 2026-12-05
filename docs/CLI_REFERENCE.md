@@ -261,6 +261,17 @@ The records carry no routing hints, so a taken-over mission is not resubmitted t
 * **It does not clear by itself.** The latch is saved to `data/estop.json` and survives a restart; a saved state that exists but cannot be read counts as engaged. Only `POST /estop/release` ends it. Releasing here does not release the stop of the server: that one is rearmed explicitly on its own side.
 * **What it is not.** It is software on the network. The controller and the actuator keep the last word, and the MQTT announcement depends on the option of the server and on the broker. Marking the moving missions as paused is not done: the registry has no such state yet.
 
+## The grasp step (`POST /missions/:id/grasp-verify`)
+
+Off by default: the route exists only when the section `grasp_verification` of the configuration file has `enabled: true`; otherwise it answers the same `404` as any unknown path. It is asked after a GRIP, with `{"grippedAtMs": <Unix milliseconds when the gripper closed>}`, for a mission in progress (`409` for any other, and while another grasp is being verified).
+
+The orchestrator reads `GET /query` of HYDRA-UMC-DATALAKE for the robot that holds the mission and sends the readings to `POST /grasp/verify` of HYDRA-UMC-SEMANTIC-PLANNER (its `grasp_verification` must be on, with a window for what is sent). The answer is `{"mission", "node", "verdict", "action", "reasons", "readings"}`. A reading counts only when it was taken from `grippedAtMs` on, is at most `max_age_ms` old and is not from the future; every field of `fields` must have one. Anything missing, old or unreadable, a service that does not answer, a global stop or a mission that changed meanwhile gives `unverified` with `stop`. The step answers only: it changes no mission and moves nothing, so the caller must act on the verdict. The clocks of the producer of the telemetry and of this machine must agree. It is tested with stand-in services; no gripper has produced these readings yet.
+
+```json
+{"grasp_verification": {"enabled": true, "planner_url": "http://127.0.0.1:8109", "planner_token_env": "ORCHESTRATOR_PLANNER_TOKEN", "datalake_url": "http://127.0.0.1:8095",
+  "datalake_token_env": "ORCHESTRATOR_DATALAKE_TOKEN", "kind": "gripper_state", "fields": ["vacuum_kpa", "gripper_width_mm"], "sources": {"arm-1": "robot-A-1"}, "max_age_ms": 500, "timeout_seconds": 2}}
+```
+
 ## Configuration file (`--config`)
 
 `--config FILE` (or `ORCHESTRATOR_CONFIG`) reads the tuned values of the global stop, of the events of the job-dispatcher and of the health service over gRPC. An unknown key stops the start. Secrets are never in the file: each one is named by an environment variable.
