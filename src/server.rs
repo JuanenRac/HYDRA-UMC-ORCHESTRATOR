@@ -2343,7 +2343,7 @@ mod tests {
 
     #[test]
     fn the_grasp_step_is_unknown_when_off_and_never_verifies_without_telemetry() {
-        let port = start_test_server(None);
+        let port = start_test_server();
         post(port, "/missions", r#"{"id":"m1"}"#);
         assert_eq!(post(port, "/missions/m1/grasp-verify", "{}").0, 404);
 
