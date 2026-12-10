@@ -2404,6 +2404,7 @@ mod tests {
                 sources: Default::default(),
                 max_age_ms: 500,
                 timeout: std::time::Duration::from_millis(500),
+                camera: None,
             }),
             ..ServerOptions::default()
         };

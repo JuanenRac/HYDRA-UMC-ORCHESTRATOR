@@ -19,6 +19,9 @@
 //! it was being read: all of them give `unverified` with the action `stop`. `verified` is given only when the planner says `verified` and
 //! `continue` about readings the orchestrator itself found fresh.
 //!
+//! With a `camera` block the reading is the camera's instead: the orchestrator asks the HYDRA-UMC-VISION-NODE that watches the robot
+//! and judges the answer itself (`grasp_camera.rs`). The same rule holds.
+//!
 //! The route exists only when the section `grasp_verification` of the configuration file has `enabled: true`; otherwise it is unknown
 //! (`404`).
 
@@ -58,6 +61,9 @@ pub struct GraspSection {
     pub sources: Option<BTreeMap<String, String>>,
     pub max_age_ms: Option<u64>,
     pub timeout_seconds: Option<f64>,
+    /// the reading comes from a camera (see `grasp_camera.rs`) instead of the telemetry of the gripper; then none of
+    /// `planner_url`, `datalake_url`, `kind`, `fields` and `sources` is used, and setting one stops the start
+    pub camera: Option<crate::grasp_camera::CameraSection>,
 }
 
 /// The checked settings of the step.
@@ -72,10 +78,12 @@ pub struct GraspConfig {
     pub sources: BTreeMap<String, String>,
     pub max_age_ms: u64,
     pub timeout: Duration,
+    /// set when the camera is the source; the fields of the telemetry are then empty
+    pub camera: Option<crate::grasp_camera::CameraConfig>,
 }
 
 /// A name that can be put in a query string as it is.
-fn is_plain_name(text: &str) -> bool {
+pub(crate) fn is_plain_name(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 128
         && text
@@ -95,7 +103,7 @@ fn base_url(key: &str, value: &Option<String>) -> Result<String, String> {
     Ok(url.trim_end_matches('/').to_string())
 }
 
-fn secret(name: &Option<String>) -> Result<Option<String>, String> {
+pub(crate) fn secret(name: &Option<String>) -> Result<Option<String>, String> {
     match name {
         None => Ok(None),
         Some(var) => match std::env::var(var) {
@@ -117,6 +125,39 @@ pub fn build(section: Option<&GraspSection>) -> Result<Option<GraspConfig>, Stri
     let Some(section) = section.filter(|s| s.enabled) else {
         return Ok(None);
     };
+    let max_age_ms = section.max_age_ms.unwrap_or(500);
+    if !(1..=60_000).contains(&max_age_ms) {
+        return Err("grasp_verification.max_age_ms must be from 1 to 60000".into());
+    }
+    let seconds = section.timeout_seconds.unwrap_or(2.0);
+    if !(seconds > 0.0 && seconds <= 10.0) {
+        return Err("grasp_verification.timeout_seconds must be above 0 and at most 10".into());
+    }
+    let timeout = Duration::from_secs_f64(seconds);
+    if let Some(camera) = &section.camera {
+        let telemetry = section.planner_url.is_some()
+            || section.planner_token_env.is_some()
+            || section.datalake_url.is_some()
+            || section.datalake_token_env.is_some()
+            || section.kind.is_some()
+            || section.fields.is_some()
+            || section.sources.is_some();
+        if telemetry {
+            return Err("grasp_verification: with a camera, remove planner_url, datalake_url, kind, fields, sources and their tokens".into());
+        }
+        return Ok(Some(GraspConfig {
+            planner_url: String::new(),
+            planner_token: None,
+            datalake_url: String::new(),
+            datalake_token: None,
+            kind: String::new(),
+            fields: Vec::new(),
+            sources: BTreeMap::new(),
+            max_age_ms,
+            timeout,
+            camera: Some(crate::grasp_camera::build(camera)?),
+        }));
+    }
     let kind = section.kind.clone().unwrap_or_default();
     if !is_plain_name(&kind) {
         return Err(
@@ -143,14 +184,6 @@ pub fn build(section: Option<&GraspSection>) -> Result<Option<GraspConfig>, Stri
                 .into(),
         );
     }
-    let max_age_ms = section.max_age_ms.unwrap_or(500);
-    if !(1..=60_000).contains(&max_age_ms) {
-        return Err("grasp_verification.max_age_ms must be from 1 to 60000".into());
-    }
-    let seconds = section.timeout_seconds.unwrap_or(2.0);
-    if !(seconds > 0.0 && seconds <= 10.0) {
-        return Err("grasp_verification.timeout_seconds must be above 0 and at most 10".into());
-    }
     Ok(Some(GraspConfig {
         planner_url: base_url("planner_url", &section.planner_url)?,
         planner_token: secret(&section.planner_token_env)?,
@@ -160,7 +193,8 @@ pub fn build(section: Option<&GraspSection>) -> Result<Option<GraspConfig>, Stri
         fields,
         sources,
         max_age_ms,
-        timeout: Duration::from_secs_f64(seconds),
+        timeout,
+        camera: None,
     }))
 }
 
@@ -173,7 +207,7 @@ pub struct Verdict {
     pub readings: Map<String, Value>,
 }
 
-fn unverified(reason: impl Into<String>) -> Verdict {
+pub(crate) fn unverified(reason: impl Into<String>) -> Verdict {
     Verdict {
         verdict: "unverified",
         action: "stop",
@@ -295,13 +329,24 @@ fn judge(answer: &Value) -> (&'static str, &'static str, Vec<String>) {
     }
 }
 
-/// Reads the telemetry of `robot` since the grip and asks the planner. Never fails: what goes wrong is `unverified`.
+/// Asks the camera that watches `robot`, or reads its telemetry since the grip and asks the planner. Never fails: what goes wrong
+/// is `unverified`.
 pub fn verify(
     config: &GraspConfig,
     robot: &str,
     gripped_at_ms: u64,
     clock: &dyn Fn() -> u64,
 ) -> Verdict {
+    if let Some(camera) = &config.camera {
+        return crate::grasp_camera::verify(
+            camera,
+            robot,
+            gripped_at_ms,
+            config.max_age_ms,
+            config.timeout,
+            clock,
+        );
+    }
     let source = config.sources.get(robot).map_or(robot, String::as_str);
     if !is_plain_name(source) {
         return unverified("no_telemetry_source");

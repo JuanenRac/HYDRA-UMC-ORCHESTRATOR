@@ -274,6 +274,26 @@ The orchestrator reads `GET /query` of HYDRA-UMC-DATALAKE for the robot that hol
   "datalake_token_env": "ORCHESTRATOR_DATALAKE_TOKEN", "kind": "gripper_state", "fields": ["vacuum_kpa", "gripper_width_mm"], "sources": {"arm-1": "robot-A-1"}, "max_age_ms": 500, "timeout_seconds": 2}}
 ```
 
+### The camera as the source
+
+With a `camera` block the reading comes from a camera and neither the data lake nor the planner is asked. `planner_url`, `datalake_url`, `kind`, `fields`, `sources` and their tokens must then be absent (the start stops otherwise).
+
+```json
+{"grasp_verification": {"enabled": true, "max_age_ms": 1000, "timeout_seconds": 2,
+  "camera": {"robots": {"arm-1": "http://127.0.0.1:8094"}, "token_env": "ORCHESTRATOR_CAMERA_TOKEN", "held_label": "part_held", "empty_labels": ["gripper_empty"],
+    "min_confidence": 0.8, "max_contrary_confidence": 0.3}}}
+```
+
+`robots` says which HYDRA-UMC-VISION-NODE watches each robot; the orchestrator asks its `GET /detections` (that route exists only with `loopback.detectionsRoute.enabled` there). `token_env` is optional. `held_label` and `empty_labels` are the classes of the model that runs on that node.
+
+| the camera says | verdict |
+|---|---|
+| `held_label` with `min_confidence` (0.8) or more, no empty label above `max_contrary_confidence` (0.3), in a frame taken after the grip and at most `max_age_ms` (500) old | `verified`, `continue` |
+| an empty label with `min_confidence` or more and the held part at or below `max_contrary_confidence` | `failed`, `stop` |
+| nothing of either, a low confidence, both at once, an old frame, an answer that is not understood, no answer, or no camera for that robot | `unverified`, `stop` |
+
+`python tools/grasp_camera_sim.py serve --scenario held` plays the camera on this machine, and `python tools/grasp_camera_sim.py check --binary <the program>` runs the whole step against it. **It has not been tried with a real camera or a real model:** the labels, the confidence that separates a held part from an empty gripper and the age a real pipeline can meet have to be measured on the cell.
+
 ## Configuration file (`--config`)
 
 `--config FILE` (or `ORCHESTRATOR_CONFIG`) reads the tuned values of the global stop, of the events of the job-dispatcher and of the health service over gRPC. An unknown key stops the start. Secrets are never in the file: each one is named by an environment variable.
