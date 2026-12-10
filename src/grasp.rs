@@ -7,7 +7,11 @@
 //!
 //! After a GRIP the caller asks `POST /missions/{id}/grasp-verify`. The orchestrator reads the telemetry of that robot from
 //! HYDRA-UMC-DATALAKE (`GET /query`) and sends the readings to `POST /grasp/verify` of HYDRA-UMC-SEMANTIC-PLANNER, which judges them.
-//! The step only answers: it never moves anything and never changes a mission.
+//! The step never moves anything and never changes the state of a mission; it only notes on the mission whether the grip of the
+//! current attempt was verified.
+//!
+//! A mission is completed only with that note, unless `grasp_verification.require_for_completion` is `false`. With the requirement on
+//! and no source of readings configured, no mission can be completed: it stays in progress until it is failed or cancelled.
 //!
 //! The rule is that what is not known is not a verified grip. A reading counts only when it was taken after the grip, is not older than
 //! `max_age_ms`, is not from the future and is a finite number of the asked source, kind and field. One field that is missing, a page of
@@ -15,7 +19,8 @@
 //! it was being read: all of them give `unverified` with the action `stop`. `verified` is given only when the planner says `verified` and
 //! `continue` about readings the orchestrator itself found fresh.
 //!
-//! Off unless the section `grasp_verification` of the configuration file has `enabled: true`; off, the route is unknown (`404`).
+//! The route exists only when the section `grasp_verification` of the configuration file has `enabled: true`; otherwise it is unknown
+//! (`404`).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +42,8 @@ const QUERY_LIMIT: usize = 10_000;
 pub struct GraspSection {
     #[serde(default)]
     pub enabled: bool,
+    /// whether a mission is completed only after its grip was verified (not set means `true`)
+    pub require_for_completion: Option<bool>,
     /// base URL of HYDRA-UMC-SEMANTIC-PLANNER
     pub planner_url: Option<String>,
     pub planner_token_env: Option<String>,
@@ -98,6 +105,11 @@ fn secret(name: &Option<String>) -> Result<Option<String>, String> {
             )),
         },
     }
+}
+
+/// Whether completing a mission needs a verified grip: yes, unless the section says `require_for_completion: false`.
+pub fn required_for_completion(section: Option<&GraspSection>) -> bool {
+    section.and_then(|s| s.require_for_completion) != Some(false)
 }
 
 /// `None` when the section is absent or not enabled.
@@ -523,6 +535,15 @@ mod tests {
         ] {
             assert!(build(Some(&bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_verified_grip_is_required_unless_the_file_says_otherwise() {
+        assert!(required_for_completion(None));
+        assert!(required_for_completion(Some(&GraspSection::default())));
+        let off: GraspSection =
+            serde_json::from_str(r#"{"require_for_completion": false}"#).unwrap();
+        assert!(!required_for_completion(Some(&off)));
     }
 
     #[test]

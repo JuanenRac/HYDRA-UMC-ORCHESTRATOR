@@ -333,6 +333,10 @@ fn run_serve(args: &[String]) -> bool {
             return false;
         }
     };
+    let require_grasp = grasp::required_for_completion(file_config.grasp_verification.as_ref());
+    if require_grasp && grasp_config.is_none() {
+        crate::log_line!("warning: no mission can be completed: a verified grip is required and grasp_verification is not enabled (set it up, or set grasp_verification.require_for_completion to false)");
+    }
     let (estop_config, job_events_config) = match config::build(&file_config, &data_dir) {
         Ok(built) => built,
         Err(e) => {
@@ -432,6 +436,7 @@ fn run_serve(args: &[String]) -> bool {
                     metrics: config::metrics_enabled(&file_config),
                     node_robots,
                     grasp: grasp_config,
+                    complete_without_grasp: !require_grasp,
                 },
             );
             true

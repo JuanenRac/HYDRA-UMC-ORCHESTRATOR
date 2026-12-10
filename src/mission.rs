@@ -246,6 +246,9 @@ pub struct Mission {
     // the plan this mission is a stage of (see plan.rs); absent for a plain mission
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
+    // the attempt whose grip was verified (see grasp.rs); a later dispatch is another attempt, so it never carries over
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grasp_verified_attempt: Option<u32>,
 }
 
 fn is_zero_u64(value: &u64) -> bool {
@@ -273,7 +276,18 @@ impl Mission {
             spec: JobSpec::default(),
             finished_at_ms: 0,
             plan: None,
+            grasp_verified_attempt: None,
         }
+    }
+
+    /// Notes the answer of the grasp step for the dispatch that is current: the latest answer wins.
+    pub fn record_grasp(&mut self, verified: bool) {
+        self.grasp_verified_attempt = verified.then_some(self.attempt);
+    }
+
+    /// True when the grip of the dispatch that is current was verified.
+    pub fn grasp_verified(&self) -> bool {
+        self.grasp_verified_attempt == Some(self.attempt)
     }
 
     /// called by server.rs right after a terminal transition

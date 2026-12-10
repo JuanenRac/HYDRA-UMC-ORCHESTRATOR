@@ -97,6 +97,8 @@ pub struct AppState {
     /// the grasp step; `None` leaves the route unknown
     pub grasp: Option<crate::grasp::GraspConfig>,
     pub grasp_gate: crate::grasp::Gate,
+    /// when set, a mission is completed without a verified grip
+    pub complete_without_grasp: bool,
 }
 
 /// How the HTTP surface is protected. The default - no token, attempt
@@ -141,6 +143,9 @@ pub struct ServerOptions {
     pub node_robots: std::collections::BTreeMap<String, String>,
     /// `POST /missions/{id}/grasp-verify` exists only with this (see `grasp.rs`; off by default)
     pub grasp: Option<crate::grasp::GraspConfig>,
+    /// when set, a mission is completed without a verified grip (`grasp_verification.require_for_completion` false). Not set (the
+    /// default): completing needs one, and with no `grasp` configured nothing can be completed
+    pub complete_without_grasp: bool,
 }
 
 /// Request bodies here are a few dozen bytes; anything past this is refused
@@ -358,6 +363,7 @@ pub fn run(
         verify_takeover: !options.trust_takeover_proofs,
         grasp: options.grasp,
         grasp_gate: Default::default(),
+        complete_without_grasp: options.complete_without_grasp,
     });
 
     // kept alive until `serve` below returns: dropping the handle would stop the service
@@ -1327,7 +1333,7 @@ struct GraspRequest {
     gripped_at_ms: u64,
 }
 
-/// The grasp step of a mission in progress (see `grasp.rs`). It answers a verdict and changes nothing.
+/// The grasp step of a mission in progress (see `grasp.rs`). It answers a verdict and notes on the mission whether the grip was verified.
 fn handle_grasp_verify(request: tiny_http::Request, state: &AppState, id: &str, raw: &str) {
     let Some(config) = &state.grasp else {
         write_json(request, 404, &json!({"error": "not found"}));
@@ -1380,6 +1386,17 @@ fn handle_grasp_verify(request: tiny_http::Request, state: &AppState, id: &str, 
         verdict.verdict = "unverified";
         verdict.action = "stop";
         verdict.reasons = vec!["mission_changed_or_stopped".to_string()];
+    }
+    {
+        let mut reg = state.registry.lock().unwrap();
+        // only on the mission as it was read: a dispatch or a hand-over in between makes the answer worth nothing
+        if let Some(mission) = reg
+            .get_mut(id)
+            .filter(|m| Some((m.state.clone(), m.attempt)) == before)
+        {
+            mission.record_grasp(verdict.verdict == "verified" && verdict.action == "continue");
+            reg.persist();
+        }
     }
     write_json(
         request,
@@ -1721,6 +1738,21 @@ fn handle_complete(request: tiny_http::Request, state: &AppState, id: &str, raw:
                 fence_status(&e),
                 &json!({"error": e.to_string(), "fence": e}),
             );
+            return;
+        }
+        if !state.complete_without_grasp
+            && matches!(
+                mission.state,
+                crate::mission::MissionState::InProgress { .. }
+            )
+            && !mission.grasp_verified()
+        {
+            let (code, error) = if state.grasp.is_some() {
+                ("not_verified", "the grip of this mission is not verified: ask POST /missions/{id}/grasp-verify and complete it once the answer is \"verified\"")
+            } else {
+                ("no_source", "a mission is completed only with a verified grip and no source of gripper readings is configured: set up grasp_verification, or set grasp_verification.require_for_completion to false")
+            };
+            write_json(request, 409, &json!({"error": error, "grasp": code}));
             return;
         }
         let outcome = mission.complete();
@@ -2152,7 +2184,21 @@ mod tests {
         start_test_server_with(job_dispatcher_url, ServerOptions::default())
     }
 
+    /// A test server that completes missions without a verified grip, for the tests about everything else.
     fn start_test_server_with(job_dispatcher_url: Option<String>, options: ServerOptions) -> u16 {
+        start_test_server_exactly(
+            job_dispatcher_url,
+            ServerOptions {
+                complete_without_grasp: true,
+                ..options
+            },
+        )
+    }
+
+    fn start_test_server_exactly(
+        job_dispatcher_url: Option<String>,
+        options: ServerOptions,
+    ) -> u16 {
         let server = bind("127.0.0.1:0").expect("bind on an OS-assigned port must succeed");
         let port = server
             .server_addr()
@@ -2373,6 +2419,41 @@ mod tests {
         assert_eq!(status, 200);
         assert!(answer.contains(r#""verdict":"unverified""#), "{answer}");
         assert!(answer.contains(r#""action":"stop""#), "{answer}");
+    }
+
+    #[test]
+    fn a_mission_is_not_completed_without_a_verified_grip() {
+        // no source of readings: nothing can be completed, and the mission stays in progress
+        let port = start_test_server_exactly(None, ServerOptions::default());
+        post(port, "/missions", r#"{"id":"m1"}"#);
+        post(port, "/missions/m1/dispatch", r#"{"node":"arm-1"}"#);
+        post(port, "/missions/m1/start", "");
+        let (status, answer) = post(port, "/missions/m1/complete", "");
+        assert_eq!(status, 409, "{answer}");
+        assert!(answer.contains(r#""grasp":"no_source""#), "{answer}");
+        assert!(request(port, "GET", "/missions/m1", "")
+            .1
+            .contains("InProgress"));
+        // it can still be failed
+        assert_eq!(
+            post(port, "/missions/m1/fail", r#"{"reason":"dropped"}"#).0,
+            200
+        );
+    }
+
+    #[test]
+    fn only_the_current_attempt_counts_as_verified() {
+        let mut mission = crate::mission::Mission::new("m1");
+        mission.dispatch("arm-1").unwrap();
+        assert!(!mission.grasp_verified());
+        mission.record_grasp(true);
+        assert!(mission.grasp_verified());
+        mission.record_grasp(false);
+        assert!(!mission.grasp_verified());
+        mission.record_grasp(true);
+        mission.recover_from_unavailable_node("arm-1");
+        mission.dispatch("arm-2").unwrap();
+        assert!(!mission.grasp_verified());
     }
 
     fn request(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {

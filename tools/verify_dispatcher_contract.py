@@ -124,9 +124,12 @@ def main() -> int:
         wait_for(f"{jd}/health")
         data_dir = work / "data"
         data_dir.mkdir()
+        # the contract is about the dispatcher: there is no gripper here, so missions complete without a verified grip
+        config = work / "orchestrator.json"
+        config.write_text('{"grasp_verification": {"require_for_completion": false}}', encoding="utf-8")
         processes.append(
             subprocess.Popen(
-                [str(orchestrator), "serve", "--port", str(orch_port), "--job-dispatcher-url", jd, "--data-dir", str(data_dir)],
+                [str(orchestrator), "serve", "--port", str(orch_port), "--job-dispatcher-url", jd, "--data-dir", str(data_dir), "--config", str(config)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
