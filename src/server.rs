@@ -438,7 +438,13 @@ pub fn run(
 
 /// One worker: takes requests off the shared listener until it closes.
 fn serve(server: &Server, state: &AppState) {
-    for mut request in server.incoming_requests() {
+    for request in server.incoming_requests() {
+        let credential = state.token.is_some() || state.identity_key.is_some();
+        let Some(mut request) =
+            crate::host_guard::screen(request, &server.server_addr(), credential)
+        else {
+            continue;
+        };
         let url = request.url().to_string();
         let path = url.split('?').next().unwrap_or("").to_string();
         let method = request.method().clone();
@@ -3722,7 +3728,7 @@ mod tests {
         // announces 60000 bytes, sends one, and keeps the connection open
         let mut slow = TcpStream::connect(("127.0.0.1", port)).unwrap();
         slow.write_all(
-            b"POST /missions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 60000\r\n\r\n{",
+            b"POST /missions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 60000\r\n\r\n{",
         )
         .unwrap();
         thread::sleep(std::time::Duration::from_millis(200));
@@ -3742,7 +3748,7 @@ mod tests {
             .unwrap();
         stream
             .write_all(
-                b"POST /missions HTTP/1.1\r\nHost: x\r\nContent-Length: 5000000\r\nConnection: close\r\n\r\n",
+                b"POST /missions HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5000000\r\nConnection: close\r\n\r\n",
             )
             .unwrap();
         // the node answers at once but keeps the connection open while it

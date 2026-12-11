@@ -46,6 +46,7 @@ mod grasp;
 mod grasp_camera;
 mod health_grpc;
 mod hmac;
+mod host_guard;
 mod job_dispatcher;
 mod job_events;
 mod lease;
