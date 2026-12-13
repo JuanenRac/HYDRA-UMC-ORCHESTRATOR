@@ -11,8 +11,6 @@
 name: Build watchdog
 
 on:
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       max_minutes:
