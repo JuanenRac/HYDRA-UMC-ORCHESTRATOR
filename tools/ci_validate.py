@@ -328,6 +328,8 @@ def check_ecosystem_release(root: Path, environment: dict[str, str] | None = Non
         return []
     try:
         listed = json.loads(data.read_text(encoding="utf-8")).get("repositories", [])
+        if not isinstance(listed, list):
+            return ["ecosystem-release.json of the documentation repository must hold 'repositories' as a list"]
         entry = next((item for item in listed if isinstance(item, dict) and item.get("name") == root.name), None)
     except (OSError, json.JSONDecodeError, AttributeError):
         return ["ecosystem-release.json of the documentation repository cannot be read"]
