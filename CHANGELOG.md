@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **Tests of the configuration the start refuses and a higher coverage floor:** the settings of the grip step are tested for an address that is not http(s), a missing address, a token variable that is not set, a source name that cannot go in a query, a camera mixed with telemetry settings and a camera with no robots, plus a robot with no usable source and a grip time in the future; the job-event section is tested with its secret and its limits on the clock skew, and a configuration file is read from disk. The floor of the line coverage goes from 94.4 to 94.8.
+
 ## [0.3.0] - Grip verified by camera and hardening
 
 - **The shared tool lock no longer names the removed workflow:** `tools/shared_tools.lock.json` drops `dashboard-dispatch.yml`, which is not part of the repository any more.

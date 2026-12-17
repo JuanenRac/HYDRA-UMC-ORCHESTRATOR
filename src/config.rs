@@ -391,6 +391,43 @@ mod tests {
     }
 
     #[test]
+    fn events_with_a_secret_are_built_and_their_skew_is_checked() {
+        // PATH is set and not empty wherever the tests run
+        let on = parse(r#"{"job_events":{"enabled":true,"secret_env":"PATH"}}"#).unwrap();
+        let events = build(&on, "data").unwrap().1.unwrap();
+        assert_eq!(events.max_skew_seconds, 300);
+        assert!(!events.secret.is_empty());
+        for skew in ["0", "86401"] {
+            let text = format!(
+                r#"{{"job_events":{{"enabled":true,"secret_env":"PATH","max_skew_seconds":{skew}}}}}"#
+            );
+            let Err(e) = build(&parse(&text).unwrap(), "data") else {
+                panic!("a skew of {skew} should be refused");
+            };
+            assert!(e.contains("max_skew_seconds"), "{e}");
+        }
+        let top = r#"{"job_events":{"enabled":true,"secret_env":"PATH","max_skew_seconds":86400}}"#;
+        assert!(build(&parse(top).unwrap(), "data").unwrap().1.is_some());
+    }
+
+    #[test]
+    fn a_configuration_file_is_read_from_disk() {
+        let Err(missing) = load("/nonexistent-dir/orchestrator-config.json") else {
+            panic!("a missing file should be an error");
+        };
+        assert!(
+            missing.starts_with("configuration /nonexistent-dir/"),
+            "{missing}"
+        );
+        let path =
+            std::env::temp_dir().join(format!("orch-config-test-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"estop":{}}"#).unwrap();
+        let loaded = load(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert!(loaded.unwrap().estop.is_some());
+    }
+
+    #[test]
     fn the_repetition_of_the_stop_is_on_by_default_and_its_waits_are_checked() {
         let (estop, _) = build(&parse(r#"{"estop":{}}"#).unwrap(), "data").unwrap();
         assert!(estop.retry_server);

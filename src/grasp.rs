@@ -462,6 +462,73 @@ mod tests {
         (verdict, log)
     }
 
+    fn section(url: &str) -> GraspSection {
+        GraspSection {
+            enabled: true,
+            planner_url: Some(url.to_string()),
+            datalake_url: Some(url.to_string()),
+            kind: Some("gripper_state".to_string()),
+            fields: Some(vec!["vacuum_kpa".into()]),
+            ..GraspSection::default()
+        }
+    }
+
+    fn refused(section: GraspSection) -> String {
+        match build(Some(&section)) {
+            Ok(_) => panic!("the configuration should have been refused"),
+            Err(e) => e,
+        }
+    }
+
+    #[test]
+    fn names_are_plain_only_in_the_allowed_characters_and_length() {
+        assert!(is_plain_name("robot-A_1.2"));
+        assert!(!is_plain_name(""));
+        assert!(!is_plain_name("a b"));
+        assert!(!is_plain_name("a/b"));
+        assert!(is_plain_name(&"a".repeat(128)));
+        assert!(!is_plain_name(&"a".repeat(129)));
+    }
+
+    #[test]
+    fn a_configuration_that_cannot_work_stops_the_start() {
+        assert!(refused(section("ftp://host")).contains("must start with http:// or https://"));
+        let mut missing = section("http://host:1");
+        missing.planner_url = None;
+        assert!(refused(missing).contains("planner_url is required"));
+        let mut planner = section("http://host:1");
+        planner.planner_token_env = Some("ORCH_TEST_NO_SUCH_PLANNER_TOKEN".into());
+        assert!(refused(planner).contains("empty or not set"));
+        let mut lake = section("http://host:1");
+        lake.datalake_token_env = Some("ORCH_TEST_NO_SUCH_LAKE_TOKEN".into());
+        assert!(refused(lake).contains("empty or not set"));
+        let mut sources = section("http://host:1");
+        sources.sources = Some(BTreeMap::from([(
+            "arm-1".to_string(),
+            "bad name".to_string(),
+        )]));
+        assert!(refused(sources).contains("grasp_verification.sources"));
+        let mut mixed = section("http://host:1");
+        mixed.camera = Some(crate::grasp_camera::CameraSection::default());
+        assert!(refused(mixed).contains("with a camera, remove"));
+        let camera_only = GraspSection {
+            enabled: true,
+            camera: Some(crate::grasp_camera::CameraSection::default()),
+            ..GraspSection::default()
+        };
+        assert!(refused(camera_only).contains("camera.robots must name"));
+    }
+
+    #[test]
+    fn a_robot_without_a_usable_source_or_a_grip_from_the_future_is_unverified() {
+        let config = config("http://127.0.0.1:1");
+        let nameless = verify(&config, "not a name", NOW - 10, &|| NOW);
+        assert_eq!(nameless.reasons, ["no_telemetry_source"]);
+        let early = verify(&config, "arm-1", NOW + 1000, &|| NOW);
+        assert_eq!(early.reasons, ["grip_time_in_the_future"]);
+        assert_eq!((early.verdict, early.action), ("unverified", "stop"));
+    }
+
     #[test]
     fn fresh_readings_that_the_planner_accepts_are_verified() {
         let points = json!([
