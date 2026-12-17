@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The shared project tool and validator are refreshed:** `doctor` counts a CHANGELOG note written right under the version heading, and the ecosystem release check reports a clear problem when `repositories` is not a list.
 - **The README is regenerated from its source:** the iOS app is listed as SwiftUI in the related repositories, in the eight languages.
 
 - **Tests of the configuration the start refuses and a higher coverage floor:** the settings of the grip step are tested for an address that is not http(s), a missing address, a token variable that is not set, a source name that cannot go in a query, a camera mixed with telemetry settings and a camera with no robots, plus a robot with no usable source and a grip time in the future; the job-event section is tested with its secret and its limits on the clock skew, and a configuration file is read from disk. The floor of the line coverage goes from 94.4 to 94.8.

@@ -342,7 +342,9 @@ def doctor_changelog(root: Path, environment: dict[str, str]) -> list[Finding]:
         return [(f"the newest CHANGELOG heading is {headings[0].group(1)} but the manifest says {version}",
                  "promote the unreleased notes under a heading for the manifest version")]
     end = headings[1].start() if len(headings) > 1 else len(text)
-    body = text[headings[0].end():end].split("\n", 1)[-1]
+    # the notes start on the line after the heading, whether or not a blank line separates them
+    line_end = text.find("\n", headings[0].start())
+    body = text[line_end + 1:end] if line_end != -1 else ""
     if not any(line.strip() and not line.lstrip().startswith("#") for line in body.splitlines()):
         return [(f"the CHANGELOG heading of {version} has no note under it", "write what changed in this version")]
     return []
