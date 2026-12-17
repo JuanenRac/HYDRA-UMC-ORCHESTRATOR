@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  COVERAGE_FLOOR_LINES: "94.6"
+  COVERAGE_FLOOR_LINES: "94.8"
 
 jobs:
   coverage:
