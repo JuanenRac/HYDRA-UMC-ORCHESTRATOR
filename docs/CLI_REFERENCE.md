@@ -294,6 +294,19 @@ With a `camera` block the reading comes from a camera and neither the data lake 
 
 `python tools/grasp_camera_sim.py serve --scenario held` plays the camera on this machine, and `python tools/grasp_camera_sim.py check --binary <the program>` runs the whole step against it. **It has not been tried with a real camera or a real model:** the labels, the confidence that separates a held part from an empty gripper and the age a real pipeline can meet have to be measured on the cell.
 
+### The camera and the grip sensor together
+
+With `camera_and_sensor: true` the `camera` block and the settings of the grip sensor (`planner_url`, `datalake_url`, `kind`, `fields`, `sources` and their tokens) are given in the same section, and both are asked for every grip. It is off unless set: without it, a camera next to sensor settings stops the start, and with it, a section that lacks either side stops the start too.
+
+| camera | grip sensor | verdict |
+|---|---|---|
+| `verified` | `verified` | `verified`, `continue` |
+| `failed` | anything | `failed`, `stop` |
+| anything | `failed` | `failed`, `stop` |
+| anything else (no answer, an old frame or reading, a doubt) | anything else | `unverified`, `stop` |
+
+The `reasons` of the answer carry the prefix of their source (`camera:` or `sensor:`) and the `readings` are named `camera_...` and `sensor_...`, so a person can see which side doubted. **Only stand-in services and a simulated camera have been used:** a real camera, model and gripper sensor are still to be tried on the cell.
+
 ## Configuration file (`--config`)
 
 `--config FILE` (or `ORCHESTRATOR_CONFIG`) reads the tuned values of the global stop, of the events of the job-dispatcher and of the health service over gRPC. An unknown key stops the start. Secrets are never in the file: each one is named by an environment variable.

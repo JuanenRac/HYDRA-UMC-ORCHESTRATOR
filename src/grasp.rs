@@ -22,6 +22,8 @@
 //! With a `camera` block the reading is the camera's instead: the orchestrator asks the HYDRA-UMC-VISION-NODE that watches the robot
 //! and judges the answer itself (`grasp_camera.rs`). The same rule holds.
 //!
+//! With `camera_and_sensor` set, the camera and the grip sensor are both asked and a grip is verified only when both agree.
+//!
 //! The route exists only when the section `grasp_verification` of the configuration file has `enabled: true`; otherwise it is unknown
 //! (`404`).
 
@@ -64,6 +66,10 @@ pub struct GraspSection {
     /// the reading comes from a camera (see `grasp_camera.rs`) instead of the telemetry of the gripper; then none of
     /// `planner_url`, `datalake_url`, `kind`, `fields` and `sources` is used, and setting one stops the start
     pub camera: Option<crate::grasp_camera::CameraSection>,
+    /// with a `camera` block AND the settings of the telemetry, ask both: a grip is verified only when the camera sees the part held
+    /// and the grip sensor of the gripper agrees; either one saying the grip failed fails it. Off unless `true`: not set, a camera
+    /// mixed with telemetry settings still stops the start
+    pub camera_and_sensor: Option<bool>,
 }
 
 /// The checked settings of the step.
@@ -80,6 +86,8 @@ pub struct GraspConfig {
     pub timeout: Duration,
     /// set when the camera is the source; the fields of the telemetry are then empty
     pub camera: Option<crate::grasp_camera::CameraConfig>,
+    /// the camera and the grip sensor are both asked and must agree (`camera_and_sensor`)
+    pub combined: bool,
 }
 
 /// A name that can be put in a query string as it is.
@@ -134,16 +142,27 @@ pub fn build(section: Option<&GraspSection>) -> Result<Option<GraspConfig>, Stri
         return Err("grasp_verification.timeout_seconds must be above 0 and at most 10".into());
     }
     let timeout = Duration::from_secs_f64(seconds);
+    let telemetry = section.planner_url.is_some()
+        || section.planner_token_env.is_some()
+        || section.datalake_url.is_some()
+        || section.datalake_token_env.is_some()
+        || section.kind.is_some()
+        || section.fields.is_some()
+        || section.sources.is_some();
+    let combined = section.camera_and_sensor == Some(true);
+    if combined && !(section.camera.is_some() && telemetry) {
+        return Err("grasp_verification.camera_and_sensor needs both a camera block and the settings of the grip sensor (planner_url, datalake_url, kind, fields)".into());
+    }
     if let Some(camera) = &section.camera {
-        let telemetry = section.planner_url.is_some()
-            || section.planner_token_env.is_some()
-            || section.datalake_url.is_some()
-            || section.datalake_token_env.is_some()
-            || section.kind.is_some()
-            || section.fields.is_some()
-            || section.sources.is_some();
-        if telemetry {
-            return Err("grasp_verification: with a camera, remove planner_url, datalake_url, kind, fields, sources and their tokens".into());
+        if telemetry && !combined {
+            return Err("grasp_verification: with a camera, remove planner_url, datalake_url, kind, fields, sources and their tokens (or set camera_and_sensor to use both)".into());
+        }
+        let camera = crate::grasp_camera::build(camera)?;
+        if combined {
+            let mut both = build_sensor(section, max_age_ms, timeout)?;
+            both.camera = Some(camera);
+            both.combined = true;
+            return Ok(Some(both));
         }
         return Ok(Some(GraspConfig {
             planner_url: String::new(),
@@ -155,9 +174,19 @@ pub fn build(section: Option<&GraspSection>) -> Result<Option<GraspConfig>, Stri
             sources: BTreeMap::new(),
             max_age_ms,
             timeout,
-            camera: Some(crate::grasp_camera::build(camera)?),
+            camera: Some(camera),
+            combined: false,
         }));
     }
+    build_sensor(section, max_age_ms, timeout).map(Some)
+}
+
+/// The settings of the grip sensor (telemetry read from the data lake and judged by the planner).
+fn build_sensor(
+    section: &GraspSection,
+    max_age_ms: u64,
+    timeout: Duration,
+) -> Result<GraspConfig, String> {
     let kind = section.kind.clone().unwrap_or_default();
     if !is_plain_name(&kind) {
         return Err(
@@ -184,7 +213,7 @@ pub fn build(section: Option<&GraspSection>) -> Result<Option<GraspConfig>, Stri
                 .into(),
         );
     }
-    Ok(Some(GraspConfig {
+    Ok(GraspConfig {
         planner_url: base_url("planner_url", &section.planner_url)?,
         planner_token: secret(&section.planner_token_env)?,
         datalake_url: base_url("datalake_url", &section.datalake_url)?,
@@ -195,7 +224,8 @@ pub fn build(section: Option<&GraspSection>) -> Result<Option<GraspConfig>, Stri
         max_age_ms,
         timeout,
         camera: None,
-    }))
+        combined: false,
+    })
 }
 
 /// The answer of the step.
@@ -329,24 +359,65 @@ fn judge(answer: &Value) -> (&'static str, &'static str, Vec<String>) {
     }
 }
 
-/// Asks the camera that watches `robot`, or reads its telemetry since the grip and asks the planner. Never fails: what goes wrong
-/// is `unverified`.
+/// Asks the camera that watches `robot`, or reads its telemetry since the grip and asks the planner, or both when the camera and
+/// the grip sensor must agree. Never fails: what goes wrong is `unverified`.
 pub fn verify(
     config: &GraspConfig,
     robot: &str,
     gripped_at_ms: u64,
     clock: &dyn Fn() -> u64,
 ) -> Verdict {
-    if let Some(camera) = &config.camera {
-        return crate::grasp_camera::verify(
-            camera,
-            robot,
-            gripped_at_ms,
-            config.max_age_ms,
-            config.timeout,
-            clock,
-        );
+    let Some(camera) = &config.camera else {
+        return verify_sensor(config, robot, gripped_at_ms, clock);
+    };
+    let seen = crate::grasp_camera::verify(
+        camera,
+        robot,
+        gripped_at_ms,
+        config.max_age_ms,
+        config.timeout,
+        clock,
+    );
+    if !config.combined {
+        return seen;
     }
+    combine(seen, verify_sensor(config, robot, gripped_at_ms, clock))
+}
+
+/// The two judgements of one grip. `verified` needs both; a grip either one calls failed is failed; anything else is unverified.
+/// The evidence of each keeps its own name (`camera_...`, `sensor_...`) so that a person can see which one doubted.
+fn combine(camera: Verdict, sensor: Verdict) -> Verdict {
+    let good = |v: &Verdict| v.verdict == "verified" && v.action == "continue";
+    let (verdict, action) = if good(&camera) && good(&sensor) {
+        ("verified", "continue")
+    } else if camera.verdict == "failed" || sensor.verdict == "failed" {
+        ("failed", "stop")
+    } else {
+        ("unverified", "stop")
+    };
+    let mut reasons = Vec::new();
+    let mut readings = Map::new();
+    for (name, part) in [("camera", camera), ("sensor", sensor)] {
+        reasons.extend(part.reasons.iter().map(|r| format!("{name}:{r}")));
+        for (key, value) in part.readings {
+            readings.insert(format!("{name}_{key}"), value);
+        }
+    }
+    Verdict {
+        verdict,
+        action,
+        reasons,
+        readings,
+    }
+}
+
+/// Reads the telemetry of the grip sensor since the grip and asks the planner.
+fn verify_sensor(
+    config: &GraspConfig,
+    robot: &str,
+    gripped_at_ms: u64,
+    clock: &dyn Fn() -> u64,
+) -> Verdict {
     let source = config.sources.get(robot).map_or(robot, String::as_str);
     if !is_plain_name(source) {
         return unverified("no_telemetry_source");
@@ -517,6 +588,141 @@ mod tests {
             ..GraspSection::default()
         };
         assert!(refused(camera_only).contains("camera.robots must name"));
+    }
+
+    fn both_section(url: &str, camera_url: &str) -> GraspSection {
+        GraspSection {
+            enabled: true,
+            camera_and_sensor: Some(true),
+            planner_url: Some(url.to_string()),
+            datalake_url: Some(url.to_string()),
+            kind: Some("gripper_state".to_string()),
+            fields: Some(vec!["vacuum_kpa".into()]),
+            camera: Some(crate::grasp_camera::CameraSection {
+                robots: Some(BTreeMap::from([("arm-1".into(), camera_url.to_string())])),
+                held_label: Some("part_held".into()),
+                empty_labels: Some(vec!["gripper_empty".into()]),
+                ..Default::default()
+            }),
+            ..GraspSection::default()
+        }
+    }
+
+    /// A stand-in camera that answers `GET /detections` with the given list.
+    fn camera(list: Value) -> String {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+        thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let body = json!({ "detections": list }).to_string();
+                let _ = request.respond(tiny_http::Response::from_string(body));
+            }
+        });
+        url
+    }
+
+    fn both(detections: Value, points: Value, planner: &'static str) -> (Verdict, Vec<String>) {
+        let (url, seen) = fake(points, planner);
+        let section = both_section(&url, &camera(detections));
+        let config = build(Some(&section)).unwrap().unwrap();
+        let verdict = verify(&config, "arm-1", NOW - 400, &|| NOW);
+        let log = seen.lock().unwrap().clone();
+        (verdict, log)
+    }
+
+    fn held() -> Value {
+        json!([{"label": "part_held", "confidence": 0.95, "age_ms": 20}])
+    }
+
+    fn empty() -> Value {
+        json!([{"label": "gripper_empty", "confidence": 0.95, "age_ms": 20}])
+    }
+
+    fn pressure() -> Value {
+        json!([{"sourceId": "arm-1", "kind": "gripper_state", "field": "vacuum_kpa", "timestamp": NOW - 100, "value": -60.0}])
+    }
+
+    #[test]
+    fn camera_and_grip_sensor_together_verify_only_when_both_agree() {
+        let (verdict, log) = both(held(), pressure(), VERIFIED);
+        assert_eq!((verdict.verdict, verdict.action), ("verified", "continue"));
+        assert_eq!(
+            verdict.reasons,
+            ["camera:camera_sees_the_part_held".to_string()]
+        );
+        assert!(verdict.readings.contains_key("camera_held_confidence"));
+        assert!(verdict.readings.contains_key("sensor_vacuum_kpa"));
+        // the sensor was really asked
+        assert!(log.iter().any(|l| l.starts_with("/query")));
+        assert!(log.iter().any(|l| l.starts_with("/grasp/verify")));
+    }
+
+    #[test]
+    fn a_camera_that_sees_the_part_is_not_enough_when_the_grip_sensor_doubts() {
+        let (verdict, _) = both(
+            held(),
+            pressure(),
+            r#"{"verdict":"unverified","action":"stop","reasons":["vacuum_low"]}"#,
+        );
+        assert_eq!((verdict.verdict, verdict.action), ("unverified", "stop"));
+        assert!(verdict.reasons.contains(&"sensor:vacuum_low".to_string()));
+        // no reading from the sensor at all
+        let (verdict, _) = both(held(), json!([]), VERIFIED);
+        assert_eq!((verdict.verdict, verdict.action), ("unverified", "stop"));
+        assert!(verdict.reasons.iter().any(|r| r.starts_with("sensor:")));
+    }
+
+    #[test]
+    fn a_grip_sensor_that_agrees_is_not_enough_when_the_camera_doubts() {
+        let (verdict, _) = both(json!([]), pressure(), VERIFIED);
+        assert_eq!((verdict.verdict, verdict.action), ("unverified", "stop"));
+        assert_eq!(verdict.reasons[0], "camera:part_not_seen");
+        let off = both_section("http://127.0.0.1:1", "http://127.0.0.1:1");
+        let mut config = build(Some(&off)).unwrap().unwrap();
+        config.timeout = Duration::from_millis(300);
+        let verdict = verify(&config, "arm-1", NOW - 400, &|| NOW);
+        assert_eq!((verdict.verdict, verdict.action), ("unverified", "stop"));
+    }
+
+    #[test]
+    fn either_one_seeing_a_failed_grip_fails_it() {
+        let (verdict, _) = both(empty(), pressure(), VERIFIED);
+        assert_eq!((verdict.verdict, verdict.action), ("failed", "stop"));
+        let (verdict, _) = both(
+            held(),
+            pressure(),
+            r#"{"verdict":"failed","action":"stop","reasons":["no_vacuum"]}"#,
+        );
+        assert_eq!((verdict.verdict, verdict.action), ("failed", "stop"));
+    }
+
+    #[test]
+    fn using_both_must_be_asked_for_and_needs_both_sources() {
+        // a camera mixed with sensor settings still stops the start unless the switch is on
+        let mut off = both_section("http://host:1", "http://host:2");
+        off.camera_and_sensor = None;
+        assert!(refused(off).contains("with a camera, remove"));
+        // the switch with only one of the two sources
+        let mut no_camera = both_section("http://host:1", "http://host:2");
+        no_camera.camera = None;
+        assert!(refused(no_camera).contains("camera_and_sensor needs both"));
+        let mut no_sensor = both_section("http://host:1", "http://host:2");
+        no_sensor.planner_url = None;
+        no_sensor.datalake_url = None;
+        no_sensor.kind = None;
+        no_sensor.fields = None;
+        assert!(refused(no_sensor).contains("camera_and_sensor needs both"));
+        // each half is still checked
+        let mut bad_fields = both_section("http://host:1", "http://host:2");
+        bad_fields.fields = Some(vec!["speed".into()]);
+        assert!(refused(bad_fields).contains("grasp_verification.fields"));
+        let mut bad_camera = both_section("http://host:1", "http://host:2");
+        bad_camera.camera.as_mut().unwrap().held_label = None;
+        assert!(refused(bad_camera).contains("held_label"));
+        let ok = build(Some(&both_section("http://host:1", "http://host:2")))
+            .unwrap()
+            .unwrap();
+        assert!(ok.combined && ok.camera.is_some() && !ok.fields.is_empty());
     }
 
     #[test]
