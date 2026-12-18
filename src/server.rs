@@ -2411,6 +2411,7 @@ mod tests {
                 max_age_ms: 500,
                 timeout: std::time::Duration::from_millis(500),
                 camera: None,
+                combined: false,
             }),
             ..ServerOptions::default()
         };
