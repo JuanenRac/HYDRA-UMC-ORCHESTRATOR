@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # =============================================================================
 # status_lights.py
-# Copyright (C) 2026 JuanenRac (Electro Hobby 3D)
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
 # CANONICAL in ARMOR-COMMON/tools. Vendored byte-for-byte into the repositories of the families by the sync script of each family, next to its ci_validate.

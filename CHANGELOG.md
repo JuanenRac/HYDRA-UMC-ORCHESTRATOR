@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The name and e-mail of the author are now in the file headers.
+
 - **The grasp step can ask the camera and the grip sensor together (off by default):** with `grasp_verification.camera_and_sensor` set to `true` and both a `camera` block and the settings of the grip sensor (`planner_url`, `datalake_url`, `kind`, `fields`), a grip is `verified` only when the camera sees the part held and the sensor readings, judged by the planner, agree. Either one calling the grip failed fails it, and anything else (no answer, an old frame or reading, a doubt on one side) is `unverified` with `stop`. The answer names the evidence of each side (`camera:...` and `sensor:...` reasons, `camera_...` and `sensor_...` readings). Without the switch a camera mixed with sensor settings still stops the start. Tested with stand-in services and a stand-in camera (evidence: simulator); no real camera, model or gripper sensor has been used, and the check on a real cell is pending.
 - **The shared project tool and validator are refreshed:** `doctor` counts a CHANGELOG note written right under the version heading, and the ecosystem release check reports a clear problem when `repositories` is not a list.
 - **The README is regenerated from its source:** the iOS app is listed as SwiftUI in the related repositories, in the eight languages.

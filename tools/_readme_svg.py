@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # =============================================================================
 # A.R.M.O.R. - tools/_readme_svg.py
-# Copyright (C) 2026 JuanenRac (Electro Hobby 3D)
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
 """The drawing kit shared by make_architecture.py and make_structure.py.
