@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Tests of the binary when it starts:** integration tests that start `serve` on a free loopback port and read it over a real socket (the health route as it is configured, a route that does not exist, and the port closed once the node is stopped); no behaviour changes.
+
 ### Changed
 
 - The name and e-mail of the author are now in the file headers.
