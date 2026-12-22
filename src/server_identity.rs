@@ -291,4 +291,92 @@ mod tests {
         assert!(load_identity_key(path.to_str().unwrap()).is_err());
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn each_defect_gives_its_own_reason() {
+        let malformed = "the token is malformed";
+        let reason = |value: &str| verify_token(value, KEY, NOW).unwrap_err();
+        let signed = |body: &[u8]| {
+            let head = b64(b"{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
+            let body = b64(body);
+            let mac = crate::hmac::hmac_sha256(KEY, format!("{head}.{body}").as_bytes());
+            format!("{head}.{body}.{}", b64(&mac))
+        };
+        let with = |claims: Value| signed(claims.to_string().as_bytes());
+
+        assert_eq!(reason(""), "a signed token of HYDRA-UMC-SERVER is required");
+        assert_eq!(reason(&"a.".repeat(3000)), malformed);
+        assert_eq!(reason("a.b"), malformed);
+        assert_eq!(reason("a..c"), malformed);
+        assert_eq!(reason("a.b.c.d"), malformed);
+        // A character outside the URL-safe alphabet, and a header that is JSON but not an object.
+        assert_eq!(reason("ab*d.e.f"), malformed);
+        assert_eq!(reason(&format!("{}.e.f", b64(b"[1]"))), malformed);
+        assert_eq!(
+            reason(&token(KEY, "none", &claims("admin"))),
+            "the token algorithm is not accepted (only HS256)"
+        );
+
+        let good = token(KEY, "HS256", &claims("admin"));
+        let (unsigned, _) = good.rsplit_once('.').unwrap();
+        assert_eq!(reason(&format!("{unsigned}.!!!!")), malformed);
+        assert_eq!(
+            reason(&format!("{unsigned}.AAAA")),
+            "the token signature is not valid"
+        );
+
+        // A body that is signed but is not an object.
+        assert_eq!(reason(&signed(b"[1]")), malformed);
+
+        // The expiry: absent, not a number, and the edge itself is already expired.
+        let expired = "the token has expired";
+        let no_expiry = "the token has no expiry";
+        assert_eq!(
+            reason(&with(
+                serde_json::json!({"username": "ana", "role": "admin", "exp": NOW})
+            )),
+            expired
+        );
+        assert_eq!(
+            reason(&with(
+                serde_json::json!({"username": "ana", "role": "admin", "exp": null})
+            )),
+            no_expiry
+        );
+        assert_eq!(
+            reason(&with(
+                serde_json::json!({"username": "ana", "role": "admin"})
+            )),
+            no_expiry
+        );
+
+        // The not-before and issued-at claims: text is refused, the edge itself is accepted.
+        let mut text_nbf = claims("admin");
+        text_nbf["nbf"] = serde_json::json!("soon");
+        assert_eq!(reason(&with(text_nbf)), "the token is not valid yet");
+        let mut text_iat = claims("admin");
+        text_iat["iat"] = serde_json::json!("now");
+        assert_eq!(
+            reason(&with(text_iat)),
+            "the token was issued in the future"
+        );
+        let mut edges = claims("admin");
+        edges["nbf"] = serde_json::json!(NOW);
+        edges["iat"] = serde_json::json!(NOW + ISSUED_SKEW_SECONDS);
+        assert!(verify_token(&with(edges), KEY, NOW).is_ok());
+
+        // The user and the role.
+        assert_eq!(
+            reason(&with(
+                serde_json::json!({"role": "admin", "exp": NOW + 600.0})
+            )),
+            "the token names no user"
+        );
+        assert_eq!(
+            reason(&with(
+                serde_json::json!({"username": "ana", "exp": NOW + 600.0})
+            )),
+            "the token carries no known role"
+        );
+    }
 }

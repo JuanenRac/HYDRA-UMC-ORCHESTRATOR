@@ -8,6 +8,8 @@ All notable changes to this project are documented here.
 
 - **Tests of the binary when it starts:** integration tests that start `serve` on a free loopback port and read it over a real socket (the health route as it is configured, a route that does not exist, and the port closed once the node is stopped); no behaviour changes.
 
+- **Tests of the reasons a signed token is refused:** one test gives the exact reason for each defect of the token of the SERVER (malformed parts, a character outside the alphabet, a header or a body that is not an object, the algorithm, the signature, an expiry that is absent, null or already reached, text in the not-before and issued-at claims, the edges that are accepted, no user and no role).
+
 ### Changed
 
 - The name and e-mail of the author are now in the file headers.
