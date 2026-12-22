@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [0.3.1] - Camera and grip sensor grasp check (off by default) and start-up tests
 
 ### Added
 
