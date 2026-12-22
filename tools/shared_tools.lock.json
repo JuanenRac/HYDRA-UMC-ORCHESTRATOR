@@ -18,8 +18,8 @@
     "tools/lessons_lint.py": "1b6e941119ca7a3162b9e39cfec6dbcce39accd22231f031a9179adec73e245b",
     "tools/local_build.py": "b072d6454c7ad52d1b008bc304ee09f518d150dc5095a9419315f25145c6f0e2",
     "tools/pretty_run.py": "6bf5bc86321529eee6252b858295f8e1f34a5af55a261761a7e2cf636442b004",
-    "tools/status_lights.py": "275bc893d1a561dcbc2ac713d9df2384f61dd0a7b1a15beffb8c1be9f046aaa2",
-    "tools/universal_readme_check.py": "26b7475d528d80c9e697a6f3d0954a96e6344d776f04bc281d9277b3f9afba21",
+    "tools/status_lights.py": "e1bfa48e5a20d68b32c0c2df28447b429e9f751c81b7bc50133a2f3a0b864ca3",
+    "tools/universal_readme_check.py": "ea1fb1368d7f007b8b56046e2732ac5a66d27423fc5a98d45fd6bcc7446a2a1b",
     "tools/workflow_hygiene.py": "f381bcba9db3457b11e0875b9567d9b45c83d3403ef1d5c6171de30d7f7dc793"
   }
 }
