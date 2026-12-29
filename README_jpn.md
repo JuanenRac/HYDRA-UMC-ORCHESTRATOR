@@ -158,6 +158,16 @@ E-STOP を発行し、どのロボットがどのミッションを担当する�
 
 **Operation からのミッション。** `POST /missions` は SDK 共通の Operation（`operation_id` を持つボディ）も受け付けます。これはセマンティックプランナーが渡す形で、オペレーションの id がミッションの id になり、`params` の `priority`・`required_tool`・`location`・`depends_on` がジョブの値になります。状態が `received` のオペレーションだけが受け付けられ、同じオペレーションを再送しても同じミッションです。
 
+## 🖼️ スクリーンショット
+
+テストベンチで架空のサンプルデータを使って撮影したもので、実際の設備は接続されていません。
+
+<p align="center">
+  <img src="images/screenshots/mission.png" alt="ミッション復旧のデモ" width="100%">
+</p>
+
+<p align="center"><em>`mission-demo` はミッションの割り当てと、ノードが応答しなくなったときにキューへ戻る様子を示します。</em></p>
+
 ## 🚀 クイックスタート
 
 安定版の Rust ツールチェーン（エディション 2021）と `cargo` が必要です。
@@ -256,7 +266,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── src/                                ソースコード
 ├── proto/                              エコシステム全体のノード間通信のための共有 gRPC
 ├── docs/                               ドキュメントとアーキテクチャガイド
-├── images/                             メディアと図表
+├── images/                             README のバナーとスクリーンショット
 ├── tests/                              cli_modes.rs: 識別バナー、ミッションデモの出力、serve の致命的な起動拒否
 ├── systemd/                            サービスユニット
 ├── .github/                            CI ワークフローと Issue テンプレート

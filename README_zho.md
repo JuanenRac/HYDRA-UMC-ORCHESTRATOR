@@ -152,6 +152,16 @@ flowchart TB
 
 **由 Operation 创建任务。** `POST /missions` 也接受 SDK 通用的 Operation（带有 `operation_id` 的请求体），这正是语义规划器交付的内容：操作的 id 就是任务的 id，其 `params` 中的 `priority`、`required_tool`、`location` 和 `depends_on` 就是作业的对应值。只接受状态为 `received` 的操作，重复提交同一个操作得到的还是同一个任务。
 
+## 🖼️ 屏幕截图
+
+在测试台上使用虚构的示例数据截取，背后没有真实的安装。
+
+<p align="center">
+  <img src="images/screenshots/mission.png" alt="任务恢复演示" width="100%">
+</p>
+
+<p align="center"><em>`mission-demo` 展示任务的分派，以及节点停止响应时任务回到队列。</em></p>
+
 ## 🚀 快速开始
 
 需要稳定版 Rust 工具链（2021 版）及 `cargo`。
@@ -246,7 +256,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── src/                                源代码
 ├── proto/                              用于整个生态系统节点间通信的共享 gRPC 契约
 ├── docs/                               文档与架构指南
-├── images/                             媒体与图表
+├── images/                             README 横幅和截图
 ├── tests/                              cli_modes.rs: 标识横幅、任务演示的输出以及 serve 的致命启动拒绝
 ├── systemd/                            服务单元
 ├── .github/                            CI 工作流和 Issue 模板

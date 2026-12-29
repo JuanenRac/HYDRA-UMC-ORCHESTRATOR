@@ -181,6 +181,16 @@ For every real `mission-demo`/CLI example (captured from an actual built binary)
 
 **Missions from an Operation.** `POST /missions` also takes the common Operation of the SDK (a body with `operation_id`), which is what the semantic planner hands over: the id of the operation is the id of the mission, and the `priority`, `required_tool`, `location` and `depends_on` of its `params` are the ones of the job. Only an operation in the state `received` is taken, and posting the same operation again is the same mission.
 
+## 🖼️ Screenshots
+
+Captured on a test bench with made-up sample data and no real installation behind them.
+
+<p align="center">
+  <img src="images/screenshots/mission.png" alt="Mission recovery demo" width="100%">
+</p>
+
+<p align="center"><em>`mission-demo` shows missions being dispatched and put back in the queue when a node stops answering.</em></p>
+
 ## 🚀 Quick start
 
 Requires the stable Rust toolchain (edition 2021) with `cargo`.
@@ -277,7 +287,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── src/                                source code
 ├── proto/                              Shared gRPC contract for node-to-node traffic
 ├── docs/                               Documentation and architecture guides
-├── images/                             Media and diagrams
+├── images/                             README banner and screenshots
 ├── tests/                              cli_modes.rs: the identity banner, the mission demo transcript and the fatal start-up refusals of serve
 ├── systemd/                            service unit
 ├── .github/                            CI workflow and issue templates
