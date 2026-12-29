@@ -1,0 +1,27 @@
+{
+  "screens": [
+    {
+      "file": "mission.png",
+      "alt": {
+        "en": "Mission recovery demo",
+        "es": "Demostración de recuperación de misiones",
+        "fr": "Démonstration de reprise des missions",
+        "it": "Dimostrazione del recupero delle missioni",
+        "de": "Demo zur Wiederaufnahme von Missionen",
+        "zh": "任务恢复演示",
+        "ja": "ミッション復旧のデモ",
+        "pt": "Demonstração da recuperação de missões"
+      },
+      "caption": {
+        "en": "`mission-demo` shows missions being dispatched and put back in the queue when a node stops answering.",
+        "es": "`mission-demo` muestra cómo se reparten las misiones y vuelven a la cola cuando un nodo deja de responder.",
+        "fr": "`mission-demo` montre la répartition des missions et leur retour dans la file quand un nœud ne répond plus.",
+        "it": "`mission-demo` mostra le missioni assegnate e rimesse in coda quando un nodo smette di rispondere.",
+        "de": "`mission-demo` zeigt, wie Missionen verteilt und wieder eingereiht werden, wenn ein Knoten nicht mehr antwortet.",
+        "zh": "`mission-demo` 展示任务的分派，以及节点停止响应时任务回到队列。",
+        "ja": "`mission-demo` はミッションの割り当てと、ノードが応答しなくなったときにキューへ戻る様子を示します。",
+        "pt": "`mission-demo` mostra as missões a serem distribuídas e a voltarem à fila quando um nó deixa de responder."
+      }
+    }
+  ]
+}

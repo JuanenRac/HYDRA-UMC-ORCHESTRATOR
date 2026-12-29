@@ -183,6 +183,16 @@ Für jedes reale mission-demo/CLI-Beispiel (aus einer echten kompilierten Binär
 
 **Missionen aus einer Operation.** `POST /missions` nimmt auch die gemeinsame Operation des SDK an (ein Body mit `operation_id`), die der semantische Planer übergibt: Die Id der Operation ist die Id der Mission, und `priority`, `required_tool`, `location` und `depends_on` aus ihren `params` sind die des Jobs. Nur eine Operation im Zustand `received` wird angenommen, und dieselbe Operation erneut zu senden ergibt dieselbe Mission.
 
+## 🖼️ Screenshots
+
+Aufgenommen auf einem Prüfstand mit erfundenen Beispieldaten und ohne eine echte Anlage dahinter.
+
+<p align="center">
+  <img src="images/screenshots/mission.png" alt="Demo zur Wiederaufnahme von Missionen" width="100%">
+</p>
+
+<p align="center"><em>`mission-demo` zeigt, wie Missionen verteilt und wieder eingereiht werden, wenn ein Knoten nicht mehr antwortet.</em></p>
+
 ## 🚀 Schnellstart
 
 Benötigt die stabile Rust-Toolchain (Edition 2021) mit `cargo`.
@@ -283,7 +293,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── src/                                Quellcode
 ├── proto/                              Gemeinsamer gRPC-Vertrag für Knoten-zu-Knoten-
 ├── docs/                               Dokumentation und Architekturleitfäden
-├── images/                             Medien und Diagramme
+├── images/                             README-Banner und Screenshots
 ├── tests/                              cli_modes.rs: das Identitätsbanner, das Protokoll der Missionsdemo und die fatalen Startverweigerungen von serve
 ├── systemd/                            Dienst-Unit
 ├── .github/                            CI-Workflow und Issue-Vorlagen

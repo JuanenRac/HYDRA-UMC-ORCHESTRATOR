@@ -183,6 +183,16 @@ Para todos os exemplos reais de `mission-demo`/CLI (capturados de um binário re
 
 **Missões a partir de uma Operation.** `POST /missions` aceita também a Operation comum do SDK (um corpo com `operation_id`), que é o que o planeador semântico entrega: o id da operação é o id da missão, e a `priority`, o `required_tool`, a `location` e o `depends_on` dos seus `params` são os do trabalho. Só é aceite uma operação no estado `received`, e enviar de novo a mesma operação dá a mesma missão.
 
+## 🖼️ Capturas de ecrã
+
+Capturadas numa bancada de testes com dados de exemplo inventados e sem qualquer instalação real por trás.
+
+<p align="center">
+  <img src="images/screenshots/mission.png" alt="Demonstração da recuperação de missões" width="100%">
+</p>
+
+<p align="center"><em>`mission-demo` mostra as missões a serem distribuídas e a voltarem à fila quando um nó deixa de responder.</em></p>
+
 ## 🚀 Início rápido
 
 Requer a cadeia de ferramentas Rust estável (edição 2021) com `cargo`.
@@ -274,7 +284,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── src/                                código-fonte
 ├── proto/                              Contrato gRPC partilhado para o tráfego nó a nó
 ├── docs/                               Documentação e guias de arquitetura
-├── images/                             Multimédia e diagramas
+├── images/                             Banner e capturas do README
 ├── tests/                              cli_modes.rs: o rótulo de identidade, a transcrição da demonstração de missões e as recusas fatais de arranque do serve
 ├── systemd/                            unidade de serviço
 ├── .github/                            fluxo de CI e modelos de problemas
