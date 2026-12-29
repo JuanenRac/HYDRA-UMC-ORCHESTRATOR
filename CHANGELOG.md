@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Repeating the global stop sends it again** to the server and to the job dispatcher, also when the previous one was confirmed: they are released on their own side.
+- **A stop that arrives while a release is being saved stays engaged,** so nothing is dispatched or started after it.
+- **A stop that failed on some robot is no longer reported as confirmed:** the answer of the server is read, the number of robots that did not stop is said and the call is repeated.
+
 ### Added
 
 - A screenshot in the README, in the eight languages, from a real run with made-up sample data.

@@ -257,6 +257,8 @@ impl Estop {
         let snapshot;
         {
             let mut latch = self.lock();
+            // again under the lock: a release that was saving when this stop arrived has cleared the flag set above
+            self.engaged.store(true, Ordering::SeqCst);
             let first = !latch.engaged;
             if first {
                 latch.engaged = true;
@@ -268,8 +270,12 @@ impl Estop {
                 latch.triggers = 0;
             }
             latch.triggers += 1;
-            need_forward = self.cfg.server_url.is_some() && !latch.server_confirmed;
-            need_hold = self.cfg.hold_url.is_some() && !latch.dispatcher_held;
+            // every stop goes out again, also a repeated one: the server and the dispatcher are released on their own side.
+            // Until they answer this one, it is not confirmed (and is repeated in the background).
+            need_forward = self.cfg.server_url.is_some();
+            need_hold = self.cfg.hold_url.is_some();
+            latch.server_confirmed = false;
+            latch.dispatcher_held = false;
             snapshot = latch.clone();
             self.save(&latch);
         }
@@ -286,13 +292,11 @@ impl Estop {
                 Ok(()) => "confirmed".to_string(),
                 Err(e) => format!("failed: {e}"),
             }
-        } else if self.cfg.server_url.is_some() {
-            "already_confirmed".to_string()
         } else {
             "not_configured".to_string()
         };
-        let dispatcher = self.cfg.hold_url.as_ref().map(|_| match hold {
-            Some(pending) => match self.wait_for(pending, "the job dispatcher") {
+        let dispatcher = hold.map(
+            |pending| match self.wait_for(pending, "the job dispatcher") {
                 Ok(()) => {
                     let mut latch = self.lock();
                     latch.dispatcher_held = true;
@@ -301,8 +305,7 @@ impl Estop {
                 }
                 Err(e) => format!("failed: {e}"),
             },
-            None => "already_held".to_string(),
-        });
+        );
         let repeat = was_engaged || !snapshot.engaged || snapshot.triggers > 1;
         let mut record = json!({"reason": reason, "server": server, "affected_missions": affected});
         let mut answer = json!({
@@ -461,7 +464,7 @@ impl Estop {
             return Ok(());
         };
         let url = format!("{}/api/stop-all", base.trim_end_matches('/'));
-        let pending = self.post_aside(url, self.cfg.server_token.clone(), "the server");
+        let pending = self.post_aside(url, self.cfg.server_token.clone(), "the server", true);
         self.wait_for(pending, "the server")
     }
 
@@ -469,7 +472,12 @@ impl Estop {
     fn ask_hold(&self) -> Option<mpsc::Receiver<Result<(), String>>> {
         let base = self.cfg.hold_url.as_ref()?;
         let url = format!("{}/dispatch/hold", base.trim_end_matches('/'));
-        Some(self.post_aside(url, self.cfg.hold_token.clone(), "the job dispatcher"))
+        Some(self.post_aside(
+            url,
+            self.cfg.hold_token.clone(),
+            "the job dispatcher",
+            false,
+        ))
     }
 
     /// One POST on its own thread, with the short timeout of the stop.
@@ -478,6 +486,7 @@ impl Estop {
         url: String,
         token: Option<String>,
         who: &'static str,
+        every_robot: bool,
     ) -> mpsc::Receiver<Result<(), String>> {
         let timeout = self.cfg.fanout_timeout;
         let (tx, rx) = mpsc::channel();
@@ -491,6 +500,8 @@ impl Estop {
                 request = request.set("Authorization", &format!("Bearer {token}"));
             }
             let result = match request.send_string("{}") {
+                // the server answers 200 also when a robot did not stop: only `success: true` confirms the stop of the robots
+                Ok(response) if every_robot => stopped_every_robot(response, who),
                 Ok(_) => Ok(()),
                 Err(http::Error::Status(code, _)) => Err(format!("{who} answered {code}")),
                 Err(e) => Err(format!("{who} could not be reached: {e}")),
@@ -512,6 +523,22 @@ impl Estop {
     }
 }
 
+/// The answer of `POST /api/stop-all`, read: an error unless it says every robot stopped.
+fn stopped_every_robot(response: http::Response, who: &str) -> Result<(), String> {
+    let body: Value = response
+        .into_string()
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .ok_or_else(|| format!("{who} sent an answer that cannot be read"))?;
+    if body["success"] == Value::Bool(true) {
+        return Ok(());
+    }
+    match body["failedCount"].as_u64() {
+        Some(failed) => Err(format!("{who} could not stop {failed} robot(s)")),
+        None => Err(format!("{who} did not say the robots stopped")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,6 +553,13 @@ mod tests {
     }
 
     fn fake_server(status: &'static str) -> (String, mpsc::Receiver<String>) {
+        fake_server_answering(status, r#"{"success":true}"#)
+    }
+
+    fn fake_server_answering(
+        status: &'static str,
+        answer: &'static str,
+    ) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = mpsc::channel();
@@ -559,7 +593,8 @@ mod tests {
                 let _ = tx.send(String::from_utf8_lossy(&received).to_string());
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
                 );
             }
         });
@@ -663,10 +698,44 @@ mod tests {
         assert!(request
             .to_ascii_lowercase()
             .contains("authorization: bearer tok"));
-        // already confirmed: a repeat does not call again
+        // the server may have been released on its own: a repeated stop is sent again
         let again = estop.trigger("ana", "r", None);
-        assert_eq!(again["server"], "already_confirmed");
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        assert_eq!(again["server"], "confirmed");
+        let request = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(request.starts_with("POST /api/stop-all"), "{request}");
+    }
+
+    #[test]
+    fn a_stop_that_failed_on_a_robot_is_not_confirmed() {
+        let (url, _rx) = fake_server_answering("200 OK", r#"{"success":false,"failedCount":1}"#);
+        let estop = Estop::new(EstopConfig {
+            server_url: Some(url),
+            ..EstopConfig::default()
+        });
+        let out = estop.trigger("ana", "r", None);
+        assert_eq!(
+            out["server"],
+            "failed: the server could not stop 1 robot(s)"
+        );
+        assert_eq!(estop.status()["server_confirmed"], false);
+        assert!(estop.retry_unconfirmed().unwrap().is_err());
+    }
+
+    #[test]
+    fn a_stop_that_meets_a_release_leaves_the_latch_engaged() {
+        let estop = std::sync::Arc::new(Estop::new(EstopConfig::default()));
+        estop.trigger("ana", "r", None);
+        // the release is inside its lock (saving) when the next stop arrives
+        let held = estop.lock();
+        let stop = {
+            let estop = estop.clone();
+            std::thread::spawn(move || estop.trigger("bob", "again", None))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        estop.engaged.store(false, Ordering::SeqCst);
+        drop(held);
+        stop.join().unwrap();
+        assert!(estop.engaged());
     }
 
     #[test]
@@ -694,11 +763,9 @@ mod tests {
             .to_ascii_lowercase()
             .contains("authorization: bearer tok"));
         assert_eq!(estop.status()["dispatcher_held"], true);
-        // already held: a repeat does not call again, and releasing here releases nothing there
-        assert_eq!(
-            estop.trigger("ana", "r", None)["dispatcher"],
-            "already_held"
-        );
+        // a repeat asks for the hold again, and releasing here releases nothing there
+        assert_eq!(estop.trigger("ana", "r", None)["dispatcher"], "held");
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
         estop.release("admin");
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     }
@@ -909,7 +976,7 @@ mod tests {
                 let _ = tx.send(String::from_utf8_lossy(&received).to_string());
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    "HTTP/1.1 {status}\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{{\"success\":true}}"
                 );
             }
         });
@@ -920,7 +987,7 @@ mod tests {
     fn a_failed_forward_is_tried_again_by_the_next_trigger_and_a_confirmed_one_survives_a_restart()
     {
         let dir = temp_dir("retry");
-        let (url, rx) = server_with_statuses(vec!["503 Service Unavailable", "200 OK"]);
+        let (url, rx) = server_with_statuses(vec!["503 Service Unavailable", "200 OK", "200 OK"]);
         let cfg = EstopConfig {
             state_file: Some(dir.join("estop.json")),
             server_url: Some(url),
@@ -937,14 +1004,12 @@ mod tests {
         assert_eq!(estop.status()["server_confirmed"], true);
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());
-        // after a restart the confirmation is remembered: no third call is made
+        // after a restart the confirmation is remembered, and a new stop is sent again
         let again = Estop::new(cfg);
         assert!(again.engaged());
-        assert_eq!(
-            again.trigger("bob", "r", None)["server"],
-            "already_confirmed"
-        );
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        assert_eq!(again.status()["server_confirmed"], true);
+        again.trigger("bob", "r", None);
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok());
     }
 
     #[test]
