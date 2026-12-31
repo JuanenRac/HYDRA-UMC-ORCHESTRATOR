@@ -295,7 +295,6 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── docs/                               Dokumentation und Architekturleitfäden
 ├── images/                             README-Banner und Screenshots
 ├── tests/                              cli_modes.rs: das Identitätsbanner, das Protokoll der Missionsdemo und die fatalen Startverweigerungen von serve
-├── vendor/                             tiny_http mit Grenzen dafür, was ein Client es festhalten lassen kann
 ├── systemd/                            Dienst-Unit
 ├── .github/                            CI-Workflow und Issue-Vorlagen
 ├── Cargo.toml                          Rust-Paketmanifest (Name, Version, Abhängigkeiten)
