@@ -601,6 +601,16 @@ fn answer(request: tiny_http::Request, address: &tiny_http::ListenAddr, state: &
     }
 }
 
+/// Who is asking for the global stop: the general token makes an operator, the administrator token (when one is configured) an
+/// administrator. With a single token, or none (a loopback lab), the requester is an administrator: there is only one role.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Role {
+    /// a viewer of the identity of HYDRA-UMC-SERVER: it may read the state of the stop, not change it
+    Viewer,
+    Operator,
+    Admin,
+}
+
 fn bearer(request: &tiny_http::Request) -> Option<String> {
     request
         .headers()
