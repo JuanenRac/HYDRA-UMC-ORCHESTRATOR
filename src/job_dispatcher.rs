@@ -473,6 +473,29 @@ fn fetch_job(base_url: &str, mission_id: &str) -> Result<Option<JobView>, Client
     }
 }
 
+/// Who holds the job of `mission_id` on Job-Dispatcher.
+pub fn job_hold(base_url: &str, mission_id: &str) -> Result<crate::mission::JobHold, ClientError> {
+    use crate::mission::JobHold;
+    let found = note(fetch_job(base_url.trim_end_matches('/'), mission_id))?;
+    let Some(job) = found else {
+        return Ok(JobHold::Free);
+    };
+    Ok(match job.status.as_str() {
+        "assigned" | "unknown" if !job.assigned_robot.is_empty() => {
+            JobHold::Held(job.assigned_robot)
+        }
+        "done" => JobHold::Done(job.assigned_robot),
+        "failed" => JobHold::Failed,
+        "cancelled" => JobHold::Cancelled,
+        "pending" | "blocked" | "unreachable" => JobHold::Free,
+        other => {
+            return Err(ClientError::BadResponse(format!(
+                "job {mission_id:?} has a status this orchestrator does not know: {other:?}"
+            )))
+        }
+    })
+}
+
 /// Tells Job-Dispatcher a mission reached a real terminal outcome, in the
 /// way that matches what Job-Dispatcher holds for that job right now:
 ///

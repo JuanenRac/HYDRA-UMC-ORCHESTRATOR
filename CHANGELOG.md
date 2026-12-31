@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A request that announces a huge body no longer brings the node down:** above 1 MiB it is answered `413` and the connection closed before the body is read.
+- **Slow or stalled connections no longer hold up the stop:** `/estop` and `/health` are served apart from the other routes, a stop engages without waiting for a large body, and a connection that sends or takes nothing for 30 seconds is closed.
+- **A mission in doubt after a takeover is no longer put back in the queue by the next start of `serve`:** it stays `Unknown` until Job-Dispatcher names who holds it or a person cancels or fails it.
+- **After a restart, a mission in flight stays with the robot Job-Dispatcher says holds it,** so the report of that robot is accepted. While the dispatcher cannot be asked it stays `Unknown`. An `auto-dispatch` whose answer was lost takes the robot already assigned.
+
 ## [0.3.2] - Global stop is confirmed only when every robot stopped
 
 ### Changed

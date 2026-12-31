@@ -336,6 +336,29 @@
           }
         },
         {
+          "name": "vendor/",
+          "desc": {
+            "en": "tiny_http with limits on what a client can hold",
+            "es": "tiny_http con límites a lo que retiene un cliente",
+            "de": "tiny_http mit Grenzen für Clients",
+            "fr": "tiny_http avec des limites pour les clients",
+            "it": "tiny_http con limiti per i client",
+            "ja": "クライアントに上限を設けた tiny_http",
+            "zh": "对客户端设限的 tiny_http",
+            "pt": "tiny_http com limites para os clientes"
+          },
+          "tree_desc": {
+            "en": "tiny_http with limits on what a client can hold",
+            "es": "tiny_http con límites a lo que retiene un cliente",
+            "de": "tiny_http mit Grenzen für Clients",
+            "fr": "tiny_http avec des limites pour les clients",
+            "it": "tiny_http con limiti per i client",
+            "ja": "クライアントに上限を設けた tiny_http",
+            "zh": "对客户端设限的 tiny_http",
+            "pt": "tiny_http com limites para os clientes"
+          }
+        },
+        {
           "name": "systemd/",
           "desc": {
             "en": "service unit",

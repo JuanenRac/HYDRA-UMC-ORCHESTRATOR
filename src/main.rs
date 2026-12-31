@@ -366,7 +366,12 @@ fn run_serve(args: &[String]) -> bool {
             return false;
         }
     };
-    let recovered = registry.recover_unknown_missions();
+    // with a job-dispatcher it is asked first who holds each of them (see `server::run`); without one they are requeued here
+    let recovered = if job_dispatcher_url.is_some() {
+        Vec::new()
+    } else {
+        registry.recover_unknown_missions()
+    };
     if !recovered.is_empty() {
         crate::log_line!(
             "requeued {} mission(s) reloaded as Unknown after an unclean shutdown: {}",

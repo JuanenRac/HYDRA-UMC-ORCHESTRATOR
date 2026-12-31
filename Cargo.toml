@@ -52,6 +52,13 @@ prost = "0.14"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 
+# tiny_http with limits on the body a request may announce and on slow connections (vendor/tiny_http/README.md)
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
+
+[workspace]
+exclude = ["vendor/tiny_http"]
+
 [build-dependencies]
 tonic-prost-build = "0.14"
 protoc-bin-vendored = "3"

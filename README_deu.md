@@ -142,7 +142,7 @@ existierenden echten Zustandsautomaten aufgebaut werden:
   Lebenszyklus in der Flotte mit dem echten
   `Mission`/`MissionRegistry`-Zustandsautomaten, der bereits in
   `mission.rs` existiert, dauerhaft über einen echten Prozess-Neustart
-  hinweg (`--data-dir`, standardmäßig `data/missions.json` - eine mitten im Ablauf neu geladene Mission wird `Unknown` und wieder in `Pending` eingereiht, nie stillschweigend als abgeschlossen angenommen). Diese
+  hinweg (`--data-dir`, standardmäßig `data/missions.json` - eine mitten im Ablauf neu geladene Mission wird `Unknown`: mit konfiguriertem Job-Dispatcher behält sie der Roboter, den er nennt, sonst wird sie wieder in `Pending` eingereiht, nie stillschweigend als abgeschlossen angenommen). Diese
   Schicht hat niemals gRPC genutzt und das war auch nie geplant - der
   gemeinsame `HealthService`-Vertrag aus `proto/hydra_common.proto` ist
   eine eigene Angelegenheit (die echte Flotten-Gesundheitssonde von
@@ -295,6 +295,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── docs/                               Dokumentation und Architekturleitfäden
 ├── images/                             README-Banner und Screenshots
 ├── tests/                              cli_modes.rs: das Identitätsbanner, das Protokoll der Missionsdemo und die fatalen Startverweigerungen von serve
+├── vendor/                             tiny_http mit Grenzen für Clients
 ├── systemd/                            Dienst-Unit
 ├── .github/                            CI-Workflow und Issue-Vorlagen
 ├── Cargo.toml                          Rust-Paketmanifest (Name, Version, Abhängigkeiten)

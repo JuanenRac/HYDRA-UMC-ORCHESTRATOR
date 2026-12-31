@@ -140,7 +140,7 @@ macchina a stati reale che già esiste:
   ciclo di vita di una missione), e ne traccia il ciclo di vita nell'intera
   flotta usando la macchina a stati reale `Mission`/`MissionRegistry` che
   già esiste in `mission.rs`, duratura attraverso un vero riavvio del
-  processo (`--data-dir`, `data/missions.json` di default - una missione ricaricata a metà volo diventa `Unknown` ed è rimessa in `Pending`, mai data per completata in silenzio). Questo livello
+  processo (`--data-dir`, `data/missions.json` di default - una missione ricaricata a metà volo diventa `Unknown`: con Job-Dispatcher configurato la tiene il robot che esso indica, altrimenti è rimessa in `Pending`, mai data per completata in silenzio). Questo livello
   non ha mai usato gRPC e non era mai stato pianificato che lo facesse -
   il contratto condiviso `HealthService` di `proto/hydra_common.proto` è
   una questione separata (la vera sonda di salute della flotta di
@@ -292,6 +292,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── docs/                               Documentazione e guide all'architettura
 ├── images/                             Banner e schermate del README
 ├── tests/                              cli_modes.rs: il banner di identità, la trascrizione della demo delle missioni e i rifiuti fatali di avvio di serve
+├── vendor/                             tiny_http con limiti per i client
 ├── systemd/                            unità di servizio
 ├── .github/                            workflow di CI e modelli di segnalazione
 ├── Cargo.toml                          Manifesto del pacchetto Rust (nome, versione, dep)
