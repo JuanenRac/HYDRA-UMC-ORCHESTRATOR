@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.3.2] - Global stop is confirmed only when every robot stopped
+
 ### Fixed
 
 - **Repeating the global stop sends it again** to the server and to the job dispatcher, also when the previous one was confirmed: they are released on their own side.
