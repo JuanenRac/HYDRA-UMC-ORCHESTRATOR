@@ -140,8 +140,8 @@ real state machine that already exists:
   fleet using the real `Mission`/`MissionRegistry` state machine in
   `mission.rs`, durable across a real process restart (`--data-dir`,
   `data/missions.json` by default - a mission reloaded mid-flight
-  becomes `Unknown` and is requeued to `Pending`, never silently assumed
-  complete). This layer never used gRPC and was never planned to -
+  becomes `Unknown`: with Job-Dispatcher configured the robot it names keeps it,
+  otherwise it is requeued to `Pending`; it is never silently assumed complete). This layer never used gRPC and was never planned to -
   `proto/hydra_common.proto`'s own shared `HealthService` contract is a
   separate concern (HYDRA-UMC-NODE-HEALING's own real fleet-health
   probe), not this repo's own JOB-DISPATCHER hand-off.

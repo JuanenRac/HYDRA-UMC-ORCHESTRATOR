@@ -281,14 +281,14 @@ fn read_body(request: &mut tiny_http::Request) -> Result<String, BodyError> {
     }
 }
 
-/// Reads the body or answers 400/413 and moves on to the next request.
+/// Reads the body, or answers 400/413 and is done with the request.
 macro_rules! body_or_reply {
     ($request:ident) => {
         match read_body(&mut $request) {
             Ok(raw) => raw,
             Err(e) => {
                 write_json($request, e.status, &json!({"error": e.message}));
-                continue;
+                return;
             }
         }
     };
@@ -421,168 +421,184 @@ pub fn run(
             // fast, not just eventually.
             let mut schedule = RetrySchedule::default();
             loop {
+                settle_unknown_missions(&registry, &base_url);
                 reconcile_due(&registry, &outbox, &base_url, &mut schedule, Instant::now());
                 thread::sleep(REMOTE_CLOSE_RETRY_INTERVAL);
             }
         });
     }
 
-    let server = Arc::new(server);
-    for _ in 1..WORKER_THREADS {
-        let server = Arc::clone(&server);
+    let address = Arc::new(server.server_addr());
+    let (queue, waiting) = std::sync::mpsc::channel::<tiny_http::Request>();
+    let waiting = Arc::new(Mutex::new(waiting));
+    for _ in 0..WORKER_THREADS {
+        let waiting = Arc::clone(&waiting);
+        let address = Arc::clone(&address);
         let state = Arc::clone(&state);
-        thread::spawn(move || serve(&server, &state));
+        thread::spawn(move || loop {
+            let next = waiting.lock().unwrap().recv();
+            let Ok(request) = next else { break };
+            answer(request, &address, &state);
+        });
     }
-    serve(&server, &state);
-}
-
-/// One worker: takes requests off the shared listener until it closes.
-fn serve(server: &Server, state: &AppState) {
+    // The stop and the health check never queue behind the other routes: each one has a thread of its own, so clients that are slow
+    // to send, or calls that wait for Job-Dispatcher, cannot hold them up.
     for request in server.incoming_requests() {
-        let credential = state.token.is_some() || state.identity_key.is_some();
-        let Some(mut request) =
-            crate::host_guard::screen(request, &server.server_addr(), credential)
-        else {
-            continue;
-        };
-        let url = request.url().to_string();
-        let path = url.split('?').next().unwrap_or("").to_string();
-        let method = request.method().clone();
-        let decoded = segments(&path);
-        let parts: Vec<&str> = decoded.iter().map(String::as_str).collect();
-
-        // The global stop and the signed events of Job-Dispatcher have their own checks (a stop is never held up by the
-        // general ones), so they are answered before the common token check.
-        match (&method, parts.as_slice()) {
-            (Method::Get, ["estop"])
-            | (Method::Post, ["estop"])
-            | (Method::Post, ["estop", "release"]) => {
-                handle_estop(request, state, &method, &parts);
-                continue;
-            }
-            (Method::Post, ["events", "job-dispatcher"]) => {
-                if state.job_events.is_none() {
-                    write_json(request, 404, &json!({"error": "not found"}));
-                    continue;
-                }
-                let raw = body_or_reply!(request);
-                handle_job_event(request, state, &raw);
-                continue;
-            }
-            _ => {}
-        }
-
-        // the numbers of the service: the token when one is set, 401 without it (numbers only, never a mission, a node or a token)
-        if crate::service_metrics::is_metrics_request(&request) {
-            if !state.metrics {
-                write_json(request, 404, &json!({"error": "not found"}));
-                continue;
-            }
-            // with a token the caller presents it; without one only a caller on this machine may read the numbers
-            let allowed = if state.identity_key.is_some() {
-                request_allowed(&request, state)
-            } else if state.token.is_some() {
-                authorized(&request, &state.token)
-            } else {
-                request.remote_addr().is_some_and(|a| a.ip().is_loopback())
-            };
-            let checks = [("registry", !state.registry.is_poisoned())];
-            METRICS.respond(request, env!("CARGO_PKG_VERSION"), allowed, &checks);
-            continue;
-        }
-
-        // liveness stays open so a watchdog can probe it without a credential
-        let is_health = matches!((&method, parts.as_slice()), (Method::Get, ["health"]));
-        if (!is_health || state.identity_key.is_some()) && !request_allowed(&request, state) {
-            write_json(
-                request,
-                401,
-                &json!({"error": "missing or wrong bearer token"}),
-            );
-            continue;
-        }
-
-        match (method.clone(), parts.as_slice()) {
-            (Method::Get, ["health"]) => write_json(
-                request,
-                200,
-                &json!({
-                    "status": "ok",
-                    "name": "HYDRA-UMC-ORCHESTRATOR",
-                    "version": env!("CARGO_PKG_VERSION"),
-                }),
-            ),
-            (Method::Get, ["missions"]) => handle_list(request, state, &url),
-            (Method::Get, ["missions", id]) => handle_get(request, state, id),
-            (Method::Post, ["missions"]) => {
-                let raw = body_or_reply!(request);
-                handle_add(request, state, &raw);
-            }
-            (Method::Post, ["missions", id, "dispatch"]) => {
-                let raw = body_or_reply!(request);
-                handle_dispatch(request, state, id, &raw);
-            }
-            (Method::Post, ["missions", id, "auto-dispatch"]) => {
-                handle_auto_dispatch(request, state, id)
-            }
-            (Method::Post, ["missions", id, "start"]) => {
-                let raw = body_or_reply!(request);
-                handle_start(request, state, id, &raw);
-            }
-            (Method::Post, ["missions", id, "complete"]) => {
-                let raw = body_or_reply!(request);
-                handle_complete(request, state, id, &raw);
-            }
-            (Method::Post, ["missions", id, "cancel"]) => handle_cancel(request, state, id),
-            (Method::Post, ["missions", id, "fail"]) => {
-                let raw = body_or_reply!(request);
-                handle_fail(request, state, id, &raw);
-            }
-            (Method::Post, ["missions", id, "grasp-verify"]) if state.grasp.is_some() => {
-                let raw = body_or_reply!(request);
-                handle_grasp_verify(request, state, id, &raw);
-            }
-            (Method::Get, ["replica"]) => handle_replica(request, state, &url),
-            (Method::Post, ["replica", "takeover"]) => {
-                if !state.takeover {
-                    write_json(request, 404, &json!({"error": "not found"}));
-                    continue;
-                }
-                let raw = body_or_reply!(request);
-                handle_takeover(request, state, &raw);
-            }
-            (Method::Get, ["plans"]) => handle_plan_list(request, state),
-            (Method::Get, ["plans", id]) => handle_plan_get(request, state, id),
-            (Method::Post, ["plans"]) => {
-                let raw = body_or_reply!(request);
-                handle_plan_add(request, state, &raw);
-            }
-            (Method::Get, ["leases"]) => handle_lease_list(request, state),
-            (Method::Post, ["leases", name, action])
-                if matches!(*action, "acquire" | "renew" | "release") =>
-            {
-                let raw = body_or_reply!(request);
-                handle_lease(request, state, name, action, &raw);
-            }
-            (Method::Post, ["nodes", node, "recover"]) => {
-                let claim = lease_claim(&request);
-                handle_recover(request, state, node, claim)
-            }
-            (Method::Get, ["nodes", node, "jobs"]) => handle_node_jobs(request, state, node),
-            (Method::Get, ["stats"]) => handle_stats(request, state),
-            _ => write_json(request, 404, &json!({"error": "not found"})),
+        if goes_first(request.method(), request.url()) {
+            let address = Arc::clone(&address);
+            let state = Arc::clone(&state);
+            thread::spawn(move || answer(request, &address, &state));
+        } else if queue.send(request).is_err() {
+            break;
         }
     }
 }
 
-/// Who is asking for the global stop: the general token makes an operator, the administrator token (when one is configured) an
-/// administrator. With a single token, or none (a loopback lab), the requester is an administrator: there is only one role.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum Role {
-    /// a viewer of the identity of HYDRA-UMC-SERVER: it may read the state of the stop, not change it
-    Viewer,
-    Operator,
-    Admin,
+fn goes_first(method: &Method, url: &str) -> bool {
+    let decoded = segments(url.split('?').next().unwrap_or(""));
+    let parts: Vec<&str> = decoded.iter().map(String::as_str).collect();
+    matches!(
+        (method, parts.as_slice()),
+        (Method::Get, ["health"])
+            | (Method::Get, ["estop"])
+            | (Method::Post, ["estop"])
+            | (Method::Post, ["estop", "release"])
+    )
+}
+
+/// Answers one request.
+fn answer(request: tiny_http::Request, address: &tiny_http::ListenAddr, state: &AppState) {
+    let credential = state.token.is_some() || state.identity_key.is_some();
+    let Some(mut request) = crate::host_guard::screen(request, address, credential) else {
+        return;
+    };
+    let url = request.url().to_string();
+    let path = url.split('?').next().unwrap_or("").to_string();
+    let method = request.method().clone();
+    let decoded = segments(&path);
+    let parts: Vec<&str> = decoded.iter().map(String::as_str).collect();
+
+    // The global stop and the signed events of Job-Dispatcher have their own checks (a stop is never held up by the
+    // general ones), so they are answered before the common token check.
+    match (&method, parts.as_slice()) {
+        (Method::Get, ["estop"])
+        | (Method::Post, ["estop"])
+        | (Method::Post, ["estop", "release"]) => {
+            handle_estop(request, state, &method, &parts);
+            return;
+        }
+        (Method::Post, ["events", "job-dispatcher"]) => {
+            if state.job_events.is_none() {
+                write_json(request, 404, &json!({"error": "not found"}));
+                return;
+            }
+            let raw = body_or_reply!(request);
+            handle_job_event(request, state, &raw);
+            return;
+        }
+        _ => {}
+    }
+
+    // the numbers of the service: the token when one is set, 401 without it (numbers only, never a mission, a node or a token)
+    if crate::service_metrics::is_metrics_request(&request) {
+        if !state.metrics {
+            write_json(request, 404, &json!({"error": "not found"}));
+            return;
+        }
+        // with a token the caller presents it; without one only a caller on this machine may read the numbers
+        let allowed = if state.identity_key.is_some() {
+            request_allowed(&request, state)
+        } else if state.token.is_some() {
+            authorized(&request, &state.token)
+        } else {
+            request.remote_addr().is_some_and(|a| a.ip().is_loopback())
+        };
+        let checks = [("registry", !state.registry.is_poisoned())];
+        METRICS.respond(request, env!("CARGO_PKG_VERSION"), allowed, &checks);
+        return;
+    }
+
+    // liveness stays open so a watchdog can probe it without a credential
+    let is_health = matches!((&method, parts.as_slice()), (Method::Get, ["health"]));
+    if (!is_health || state.identity_key.is_some()) && !request_allowed(&request, state) {
+        write_json(
+            request,
+            401,
+            &json!({"error": "missing or wrong bearer token"}),
+        );
+        return;
+    }
+
+    match (method.clone(), parts.as_slice()) {
+        (Method::Get, ["health"]) => write_json(
+            request,
+            200,
+            &json!({
+                "status": "ok",
+                "name": "HYDRA-UMC-ORCHESTRATOR",
+                "version": env!("CARGO_PKG_VERSION"),
+            }),
+        ),
+        (Method::Get, ["missions"]) => handle_list(request, state, &url),
+        (Method::Get, ["missions", id]) => handle_get(request, state, id),
+        (Method::Post, ["missions"]) => {
+            let raw = body_or_reply!(request);
+            handle_add(request, state, &raw);
+        }
+        (Method::Post, ["missions", id, "dispatch"]) => {
+            let raw = body_or_reply!(request);
+            handle_dispatch(request, state, id, &raw);
+        }
+        (Method::Post, ["missions", id, "auto-dispatch"]) => {
+            handle_auto_dispatch(request, state, id)
+        }
+        (Method::Post, ["missions", id, "start"]) => {
+            let raw = body_or_reply!(request);
+            handle_start(request, state, id, &raw);
+        }
+        (Method::Post, ["missions", id, "complete"]) => {
+            let raw = body_or_reply!(request);
+            handle_complete(request, state, id, &raw);
+        }
+        (Method::Post, ["missions", id, "cancel"]) => handle_cancel(request, state, id),
+        (Method::Post, ["missions", id, "fail"]) => {
+            let raw = body_or_reply!(request);
+            handle_fail(request, state, id, &raw);
+        }
+        (Method::Post, ["missions", id, "grasp-verify"]) if state.grasp.is_some() => {
+            let raw = body_or_reply!(request);
+            handle_grasp_verify(request, state, id, &raw);
+        }
+        (Method::Get, ["replica"]) => handle_replica(request, state, &url),
+        (Method::Post, ["replica", "takeover"]) => {
+            if !state.takeover {
+                write_json(request, 404, &json!({"error": "not found"}));
+                return;
+            }
+            let raw = body_or_reply!(request);
+            handle_takeover(request, state, &raw);
+        }
+        (Method::Get, ["plans"]) => handle_plan_list(request, state),
+        (Method::Get, ["plans", id]) => handle_plan_get(request, state, id),
+        (Method::Post, ["plans"]) => {
+            let raw = body_or_reply!(request);
+            handle_plan_add(request, state, &raw);
+        }
+        (Method::Get, ["leases"]) => handle_lease_list(request, state),
+        (Method::Post, ["leases", name, action])
+            if matches!(*action, "acquire" | "renew" | "release") =>
+        {
+            let raw = body_or_reply!(request);
+            handle_lease(request, state, name, action, &raw);
+        }
+        (Method::Post, ["nodes", node, "recover"]) => {
+            let claim = lease_claim(&request);
+            handle_recover(request, state, node, claim)
+        }
+        (Method::Get, ["nodes", node, "jobs"]) => handle_node_jobs(request, state, node),
+        (Method::Get, ["stats"]) => handle_stats(request, state),
+        _ => write_json(request, 404, &json!({"error": "not found"})),
+    }
 }
 
 fn bearer(request: &tiny_http::Request) -> Option<String> {
@@ -669,7 +685,15 @@ fn handle_estop(request: tiny_http::Request, state: &AppState, method: &Method, 
         );
         return;
     }
-    let raw = read_body(&mut request).unwrap_or_default();
+    // The body only says who and why. It is read when it is small (it has then arrived with the request) and never waited for:
+    // the latch comes first.
+    let arrived = request.body_length().is_some_and(|len| len <= 1024)
+        && header_text(&request, "Expect").is_none();
+    let raw = if arrived {
+        read_body(&mut request).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let body: EstopRequest = serde_json::from_str(&raw).unwrap_or_default();
     if parts.len() == 2 {
         if role != Role::Admin {
@@ -1520,6 +1544,20 @@ fn handle_auto_dispatch(request: tiny_http::Request, state: &AppState, id: &str)
         }
     }
 
+    // No assignment in this pass, yet the dispatcher may hold the job already (the answer of an earlier pass was lost, or this
+    // process restarted): the mission takes the robot it names.
+    if result_for_caller.is_none() {
+        if let Ok(crate::mission::JobHold::Held(robot)) = job_dispatcher::job_hold(base_url, id) {
+            let mut reg = state.registry.lock().unwrap();
+            if let Some(mission) = reg.get_mut(id) {
+                if mission.dispatch(robot).is_ok() {
+                    result_for_caller = Some(Ok(serde_json::to_value(&*mission).unwrap()));
+                    reg.persist();
+                }
+            }
+        }
+    }
+
     match result_for_caller {
         None => write_json(
             request,
@@ -1541,6 +1579,31 @@ fn handle_auto_dispatch(request: tiny_http::Request, state: &AppState, id: &str)
             409,
             &json!({"error": e.to_string(), "transition": e}),
         ),
+    }
+}
+
+/// Asks Job-Dispatcher about every mission left `Unknown` (by a restart or a takeover). One it cannot answer for stays `Unknown`,
+/// so it is not dispatched again, and is asked again on the next pass.
+fn settle_unknown_missions(registry: &SharedRegistry, base_url: &str) {
+    let unknown: Vec<String> = registry
+        .lock()
+        .unwrap()
+        .all()
+        .filter(|m| m.state_label() == "Unknown")
+        .map(|m| m.id.clone())
+        .collect();
+    for id in unknown {
+        let hold = match job_dispatcher::job_hold(base_url, &id) {
+            Ok(hold) => hold,
+            Err(e) => {
+                crate::log_line!("mission {id} stays Unknown until job-dispatcher answers: {e}");
+                continue;
+            }
+        };
+        let mut reg = registry.lock().unwrap();
+        if reg.get_mut(&id).is_some_and(|m| m.adopt(hold)) {
+            reg.persist();
+        }
     }
 }
 
@@ -3739,6 +3802,67 @@ mod tests {
         drop(slow);
     }
 
+    fn send_raw(port: u16, request: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        stream
+    }
+
+    #[test]
+    fn a_huge_announced_length_does_not_bring_the_node_down() {
+        let _guard = net_test_lock();
+        let port = start_test_server();
+        for length in ["18446744073709551615", "100000000000000"] {
+            for _ in 0..WORKER_THREADS + 1 {
+                let mut stream = send_raw(
+                    port,
+                    &format!(
+                        "GET /health HTTP/1.1\r\nHost: localhost\r\nContent-Length: {length}\r\n\r\n"
+                    ),
+                );
+                let _ = stream.read(&mut [0u8; 512]);
+            }
+        }
+        assert_eq!(get(port, "/health").0, 200);
+    }
+
+    #[test]
+    fn uploads_that_never_end_do_not_hold_up_the_stop() {
+        let _guard = net_test_lock();
+        let port = start_test_server();
+        let _slow: Vec<TcpStream> = (0..WORKER_THREADS * 2)
+            .map(|_| {
+                send_raw(
+                    port,
+                    "POST /missions HTTP/1.1\r\nHost: localhost\r\nContent-Length: 60000\r\n\r\n{",
+                )
+            })
+            .collect();
+        thread::sleep(std::time::Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        let (status, body) = post(port, "/estop", r#"{"by":"test"}"#);
+        assert_eq!(status, 200, "{body}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_stop_engages_without_waiting_for_its_body() {
+        let _guard = net_test_lock();
+        let port = start_test_server();
+        let mut stream = send_raw(
+            port,
+            "POST /estop HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2000\r\n\r\n",
+        );
+        let mut buf = [0u8; 512];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+        assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
+        assert!(get(port, "/estop").1.contains("\"engaged\":true"));
+    }
+
     #[test]
     fn a_body_that_announces_more_than_the_limit_is_refused_without_reading_it() {
         let _guard = net_test_lock();
@@ -4057,6 +4181,52 @@ mod tests {
         let (_, named) = get(port, "/replica?owner=orch-b");
         assert!(named.contains("orch-b"), "{named}");
         assert_eq!(get(port, "/replica?owner=").0, 400);
+    }
+
+    #[test]
+    fn a_mission_in_flight_at_a_restart_stays_with_the_robot_the_dispatcher_names() {
+        let _guard = net_test_lock();
+        let (url, _rx) = fake_job_dispatcher_capturing(
+            200,
+            r#"{"Status":"assigned","AssignedRobot":"arm-3","Attempt":1}"#,
+        );
+        let path =
+            std::env::temp_dir().join(format!("orc-server-{}-restart.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut before = MissionRegistry::load(path.clone()).unwrap();
+        let mission = before.add("m1");
+        mission.dispatch("arm-3").unwrap();
+        mission.start().unwrap();
+        before.persist();
+
+        let server = bind("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let outbox_path =
+            std::env::temp_dir().join(format!("orchestrator-server-test-outbox-{port}.json"));
+        let _ = std::fs::remove_file(&outbox_path);
+        let outbox = RemoteCloseOutbox::load(outbox_path).unwrap();
+        let registry = MissionRegistry::load(path).unwrap();
+        let options = ServerOptions {
+            complete_without_grasp: true,
+            ..ServerOptions::default()
+        };
+        thread::spawn(move || run(server, Some(url), outbox, registry, options));
+
+        let started = std::time::Instant::now();
+        while !get(port, "/missions/m1").1.contains("InProgress") {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "{}",
+                get(port, "/missions/m1").1
+            );
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let (status, body) = post(
+            port,
+            "/missions/m1/complete",
+            r#"{"attempt":1,"node":"arm-3"}"#,
+        );
+        assert_eq!(status, 200, "{body}");
     }
 
     fn takeover_body(proofs: &str) -> String {

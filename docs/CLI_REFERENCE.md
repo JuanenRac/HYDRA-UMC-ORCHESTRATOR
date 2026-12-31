@@ -182,6 +182,11 @@ when that list holds the acknowledgement of the same robot, the same job name an
 that cannot be read proves nothing. An option that cannot be used (no `--primary-url`, an
 address that does not start with `http://` or `https://`, a limit out of range, a name that is not plain, a registry file that cannot be read) is `fatal:` with exit status 1.
 
+A mission left `Unknown` by a restart or a takeover is settled by `serve`. With `--job-dispatcher-url` the dispatcher is asked who holds its job: a job assigned to a robot gives
+the mission back to that robot, a finished or cancelled job closes it, and a job nobody holds goes back to pending; a mission a takeover could not prove stopped is never requeued
+this way. While the dispatcher does not answer, the mission stays `Unknown` and is asked about again every 30 seconds. Without a dispatcher, a mission in flight at a restart goes
+back to pending, and one kept by a takeover stays `Unknown` until it is cancelled or failed.
+
 Any argument other than `mission-demo`, `serve` or `standby` (including no argument at all)
 falls through to the same identity/version output as bare invocation — there
 is no usage error path for an unrecognized subcommand:

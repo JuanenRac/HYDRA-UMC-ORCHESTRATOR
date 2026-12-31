@@ -141,7 +141,7 @@ sobre la máquina de estados real que ya existe:
   ciclo de vida de misión), y sigue su ciclo de vida en toda la flota
   usando la máquina de estados real `Mission`/`MissionRegistry` que ya
   existe en `mission.rs`, duradera ante un reinicio real del proceso
-  (`--data-dir`, `data/missions.json` por defecto - una misión recargada a mitad de vuelo pasa a `Unknown` y se reencola a `Pending`, nunca se da por completada en silencio). Esta capa nunca usó
+  (`--data-dir`, `data/missions.json` por defecto - una misión recargada a mitad de vuelo pasa a `Unknown`: con Job-Dispatcher configurado la conserva el robot que él indique; si no, se reencola a `Pending`; y, nunca se da por completada en silencio). Esta capa nunca usó
   gRPC ni estaba planificado que lo hiciera - el contrato compartido
   `HealthService` de `proto/hydra_common.proto` es un asunto aparte (la
   propia sonda real de salud de flota de HYDRA-UMC-NODE-HEALING), no la

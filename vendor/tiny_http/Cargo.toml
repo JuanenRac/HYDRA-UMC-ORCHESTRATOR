@@ -1,0 +1,22 @@
+# tiny_http 0.12.0 (MIT OR Apache-2.0), kept here with three changes; see README.md in this folder.
+[package]
+name = "tiny_http"
+version = "0.12.0"
+edition = "2018"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tiny-http/tiny-http"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+ascii = "1.0"
+chunked_transfer = "1"
+httpdate = "1.0.2"
+log = "0.4.4"
+
+[features]
+ssl = ["ssl-openssl"]
+ssl-openssl = []
+ssl-rustls = []

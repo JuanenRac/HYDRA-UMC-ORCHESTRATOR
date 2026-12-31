@@ -143,6 +143,7 @@ pub fn adopt(
                     mission.state = MissionState::Unknown {
                         last_node: parsed.owner.clone(),
                     };
+                    mission.held = true;
                     out.unconfirmed.push(parsed.mission_id.clone());
                 }
             }

@@ -249,6 +249,24 @@ pub struct Mission {
     // the attempt whose grip was verified (see grasp.rs); a later dispatch is another attempt, so it never carries over
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grasp_verified_attempt: Option<u32>,
+    // `Unknown` because a takeover found no proof that the robot stopped: never requeued by itself, not even after a restart
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    // whether the mission had started when it became `Unknown`, so that the report of its robot is accepted again once it is adopted
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_running: bool,
+}
+
+/// What Job-Dispatcher says about the job of a mission whose outcome this node does not know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobHold {
+    /// the job is assigned to this robot
+    Held(String),
+    Done(String),
+    Failed,
+    Cancelled,
+    /// nobody has it: it waits in the queue, or the dispatcher does not know it
+    Free,
 }
 
 fn is_zero_u64(value: &u64) -> bool {
@@ -277,6 +295,8 @@ impl Mission {
             finished_at_ms: 0,
             plan: None,
             grasp_verified_attempt: None,
+            held: false,
+            was_running: false,
         }
     }
 
@@ -340,10 +360,56 @@ impl Mission {
     /// own branch for "nothing to resolve here."
     pub fn resolve_unknown_as_pending(&mut self) {
         if matches!(self.state, MissionState::Unknown { .. }) {
+            self.held = false;
+            self.was_running = false;
             self.state = MissionState::Pending;
             // whoever held it before the restart no longer does
             self.attempt += 1;
         }
+    }
+
+    /// Settles an `Unknown` mission with what Job-Dispatcher holds. The attempt does not change while the robot keeps the job, so its
+    /// reports are accepted again. A held mission that nobody has stays `Unknown`. Returns true when something changed.
+    pub fn adopt(&mut self, hold: JobHold) -> bool {
+        let MissionState::Unknown { last_node } = &self.state else {
+            return false;
+        };
+        let last_node = last_node.clone();
+        match hold {
+            JobHold::Held(node) => {
+                if node != last_node {
+                    self.attempt += 1;
+                }
+                self.state = if self.was_running && node == last_node {
+                    MissionState::InProgress { node }
+                } else {
+                    MissionState::Dispatched { node }
+                };
+            }
+            JobHold::Done(node) => {
+                let node = if node.is_empty() { last_node } else { node };
+                self.state = MissionState::Completed { node };
+                self.finished_at_ms = now_ms();
+            }
+            JobHold::Failed => {
+                self.state = MissionState::Failed {
+                    reason: "job-dispatcher reports it failed".to_string(),
+                };
+                self.finished_at_ms = now_ms();
+            }
+            JobHold::Cancelled => {
+                self.state = MissionState::Cancelled;
+                self.finished_at_ms = now_ms();
+            }
+            JobHold::Free if self.held => return false,
+            JobHold::Free => {
+                self.resolve_unknown_as_pending();
+                return true;
+            }
+        }
+        self.held = false;
+        self.was_running = false;
+        true
     }
 
     /// Dispatched -> InProgress. The node has confirmed it started
@@ -582,6 +648,7 @@ impl MissionRegistry {
                 _ => None,
             };
             if let Some(node) = stale_node {
+                mission.was_running = matches!(mission.state, MissionState::InProgress { .. });
                 mission.mark_unknown(node);
             }
             missions.insert(mission.id.clone(), mission);
@@ -634,7 +701,7 @@ impl MissionRegistry {
     pub fn recover_unknown_missions(&mut self) -> Vec<String> {
         let mut requeued = Vec::new();
         for mission in self.missions.values_mut() {
-            if matches!(mission.state, MissionState::Unknown { .. }) {
+            if !mission.held && matches!(mission.state, MissionState::Unknown { .. }) {
                 mission.resolve_unknown_as_pending();
                 requeued.push(mission.id.clone());
             }
@@ -1416,6 +1483,59 @@ mod edge_tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), content);
             fs::remove_file(&path).ok();
         }
+    }
+
+    #[test]
+    fn a_mission_held_by_a_takeover_is_not_requeued_after_a_restart() {
+        let path =
+            std::env::temp_dir().join(format!("orc-missions-{}-held.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut registry = MissionRegistry::load(path.clone()).unwrap();
+        let mission = registry.add("m1");
+        mission.mark_unknown("arm-3".into());
+        mission.held = true;
+        registry.persist();
+        let mut reloaded = MissionRegistry::load(path.clone()).unwrap();
+        assert!(reloaded.recover_unknown_missions().is_empty());
+        assert_eq!(reloaded.get("m1").unwrap().state_label(), "Unknown");
+        assert!(!reloaded.get_mut("m1").unwrap().adopt(JobHold::Free));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_adopted_mission_takes_the_state_the_dispatcher_holds() {
+        let lost = |running: bool| {
+            let mut m = Mission::new("m1");
+            m.attempt = 2;
+            m.was_running = running;
+            m.mark_unknown("arm-3".into());
+            m
+        };
+        let mut same = lost(true);
+        assert!(same.adopt(JobHold::Held("arm-3".into())));
+        assert_eq!(
+            same.state,
+            MissionState::InProgress {
+                node: "arm-3".into()
+            }
+        );
+        assert_eq!(same.attempt, 2, "the robot keeps its attempt");
+        let mut other = lost(true);
+        assert!(other.adopt(JobHold::Held("arm-4".into())));
+        assert_eq!(
+            other.state,
+            MissionState::Dispatched {
+                node: "arm-4".into()
+            }
+        );
+        assert_eq!(other.attempt, 3);
+        let mut done = lost(true);
+        assert!(done.adopt(JobHold::Done(String::new())));
+        assert_eq!(done.state_label(), "Completed");
+        let mut free = lost(false);
+        assert!(free.adopt(JobHold::Free));
+        assert_eq!(free.state, MissionState::Pending);
+        assert_eq!(free.attempt, 3);
     }
 
     #[test]
