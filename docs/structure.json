@@ -13,6 +13,7 @@
     "build-test.bat",
     "build.bat",
     "run.bat",
+    "vendor",
     "test.bat"
   ],
   "cards": [
