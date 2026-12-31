@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The README files in the eight languages state the current number of automated tests, 363.
+
 ### Fixed
 
 - **A request that announces a huge body no longer brings the node down:** above 1 MiB it is answered `413` and the connection closed before the body is read.
