@@ -268,6 +268,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── docs/                               ドキュメントとアーキテクチャガイド
 ├── images/                             README のバナーとスクリーンショット
 ├── tests/                              cli_modes.rs: 識別バナー、ミッションデモの出力、serve の致命的な起動拒否
+├── vendor/                             クライアントに上限を設けた tiny_http
 ├── systemd/                            サービスユニット
 ├── .github/                            CI ワークフローと Issue テンプレート
 ├── Cargo.toml                          Rust パッケージマニフェスト（名前、バージョン、依存関係）

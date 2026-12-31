@@ -286,6 +286,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── docs/                               Documentação e guias de arquitetura
 ├── images/                             Banner e capturas do README
 ├── tests/                              cli_modes.rs: o rótulo de identidade, a transcrição da demonstração de missões e as recusas fatais de arranque do serve
+├── vendor/                             tiny_http com limites para os clientes
 ├── systemd/                            unidade de serviço
 ├── .github/                            fluxo de CI e modelos de problemas
 ├── Cargo.toml                          Manifesto do pacote Rust (nome, versão, dependências)

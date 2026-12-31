@@ -258,6 +258,7 @@ HYDRA-UMC-ORCHESTRATOR/
 ├── docs/                               文档与架构指南
 ├── images/                             README 横幅和截图
 ├── tests/                              cli_modes.rs: 标识横幅、任务演示的输出以及 serve 的致命启动拒绝
+├── vendor/                             对客户端设限的 tiny_http
 ├── systemd/                            服务单元
 ├── .github/                            CI 工作流和 Issue 模板
 ├── Cargo.toml                          Rust 包清单（名称、版本、依赖项）
