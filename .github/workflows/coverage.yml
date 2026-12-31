@@ -39,4 +39,5 @@ jobs:
       - name: Install the coverage tool
         run: cargo install cargo-llvm-cov --locked --version 0.6.16
       - name: Run the tests with coverage
-        run: cargo llvm-cov --locked --summary-only --show-missing-lines --fail-under-lines "$COVERAGE_FLOOR_LINES"
+        # vendor/ is a third-party crate with its own tests upstream: the floor is about this project's code.
+        run: cargo llvm-cov --locked --ignore-filename-regex '/vendor/' --summary-only --show-missing-lines --fail-under-lines "$COVERAGE_FLOOR_LINES"
