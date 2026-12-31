@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.3.2] - Global stop is confirmed only when every robot stopped
+
 ### Changed
 
 - The README files in the eight languages state the current number of automated tests, 363.
