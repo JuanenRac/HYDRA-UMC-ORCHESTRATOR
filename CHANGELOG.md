@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The README files in the eight languages state the current number of automated tests, 363.
+
 ### Fixed
 
 - **Repeating the global stop sends it again** to the server and to the job dispatcher, also when the previous one was confirmed: they are released on their own side.
