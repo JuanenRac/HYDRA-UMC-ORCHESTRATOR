@@ -141,7 +141,7 @@ máquina de estados real que já existe:
   frota com a máquina de estados real `Mission`/`MissionRegistry` do
   `mission.rs`, durável perante um reinício real do processo (`--data-dir`,
   por defeito `data/missions.json` - uma missão recarregada a meio do voo
-  passa a `Unknown`: com o Job-Dispatcher configurado fica com o robô que ele indicar, caso contrário é recolocada em `Pending`; e, nunca dada em silêncio como
+  passa a `Unknown`: com o Job-Dispatcher configurado fica com o robô que ele indicar, caso contrário é recolocada em `Pending`, nunca dada em silêncio como
   concluída). Esta camada nunca usou gRPC e nunca esteve planeada para usar -
   o contrato `HealthService` partilhado de `proto/hydra_common.proto` é uma
   questão à parte (a sonda real de saúde da frota do próprio

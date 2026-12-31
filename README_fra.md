@@ -141,7 +141,7 @@ flowchart TB
   du cycle de vie d'une mission), et suit leur cycle de vie dans toute la
   flotte en utilisant la machine à états réelle `Mission`/`MissionRegistry`
   qui existe déjà dans `mission.rs`, durable à travers un vrai redémarrage
-  du processus (`--data-dir`, `data/missions.json` par défaut - une mission rechargée en plein vol passe à `Unknown` : avec Job-Dispatcher configuré, le robot qu'il désigne la garde, sinon elle est remise en `Pending` ; elle n'est, jamais supposée terminée en silence). Cette
+  du processus (`--data-dir`, `data/missions.json` par défaut - une mission rechargée en plein vol passe à `Unknown` : avec Job-Dispatcher configuré, le robot qu'il désigne la garde, sinon elle est remise en `Pending`, jamais supposée terminée en silence). Cette
   couche n'a jamais utilisé gRPC et cela n'a jamais été prévu - le
   contrat partagé `HealthService` de `proto/hydra_common.proto` est un
   sujet distinct (la vraie sonde de santé de flotte de
