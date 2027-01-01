@@ -932,6 +932,7 @@ fn parse_add_request(raw: &str) -> Result<AddRequest, String> {
                 .ok_or_else(|| format!("operation: params.{key} must be a string")),
         }
     };
+    crate::approval::check_here(&id, params)?;
     let priority = match params.get("priority") {
         None => 0,
         Some(v) => v
@@ -2603,6 +2604,14 @@ mod tests {
         // a plain mission is read as before
         let plain = parse_add_request(r#"{"id":"m1","priority":9}"#).unwrap();
         assert_eq!((plain.id.as_str(), plain.priority), ("m1", 9));
+    }
+
+    #[test]
+    fn an_operation_that_requires_approval_is_refused_without_a_proof() {
+        let refused = parse_add_request(
+            r#"{"schema_version":"1.0","operation_id":"plan-x","status":"received","params":{"requires_approval":true,"fingerprint":"f"}}"#,
+        );
+        assert!(refused.err().unwrap().contains("requires an approval"));
     }
 
     #[test]
