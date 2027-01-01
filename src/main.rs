@@ -39,6 +39,7 @@
 // authority: it makes the exact same routing decision Job-Dispatcher
 // already made for real reachable from here, not a new one.
 
+mod approval;
 mod config;
 mod estop;
 mod failover;

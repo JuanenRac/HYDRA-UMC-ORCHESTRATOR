@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- An operation whose `params.requires_approval` is set becomes a mission only with `params.approval_proof`, signed by the
+  planner with the key named by `HYDRA_UMC_RELEASE_KEY_FILE`, for that task and plan, and not expired. With no key
+  configured every such operation is refused.
+
 - READMEs: the number of automated tests is the one of the last run on GitHub (371).
 
 ### Fixed

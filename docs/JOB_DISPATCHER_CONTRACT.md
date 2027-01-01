@@ -51,3 +51,10 @@ The orchestrator keeps serving. Missions are created locally (`jobDispatcher.sub
 missions through both, checking what each side says at each step: the mission is a pending job; a manual dispatch is `409`; `auto-dispatch` makes the robot the dispatcher chose the node of the mission;
 `start` and `complete` leave the job `done` and the robot free; `fail` leaves it `failed`; `recover` returns the job to `pending`, keeps the robot unavailable and makes a late `complete` of the lost attempt a
 `409` that changes nothing. Without Go, the dispatcher checkout or the built orchestrator it prints `DISPATCHER_CONTRACT=SKIPPED` and exits 0.
+
+## Operations that need an approval
+
+`POST /missions` refuses an operation whose `params.requires_approval` is set unless `params.approval_proof`
+(`operation_id`, `plan_fingerprint`, `approved_by`, `expires_at_ms`, `signature`) is genuine, current and for that task.
+The semantic planner signs it in the answer of `POST /release`. Give both programs the same key file (16 bytes or more) in
+`HYDRA_UMC_RELEASE_KEY_FILE`.
