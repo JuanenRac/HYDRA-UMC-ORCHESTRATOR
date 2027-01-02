@@ -4860,5 +4860,43 @@ mod tests {
             answer.contains("\"applied\":false") && answer.contains("stop"),
             "{answer}"
         );
+        // it was not taken as seen: sent again after the release, it applies
+        request_with_auth(port, "POST", "/estop/release", "{}", Some("api-token"));
+        let (_, answer) = request_with_headers(
+            port,
+            "POST",
+            "/events/job-dispatcher",
+            body,
+            &[("X-Hydra-Timestamp", &ts), ("X-Hydra-Signature", &sig)],
+        );
+        assert!(answer.contains("\"applied\":true"), "{answer}");
+    }
+
+    #[test]
+    fn a_stop_that_comes_during_a_dispatch_pass_hands_the_assignment_back() {
+        let (dispatching, reached) = std::sync::mpsc::channel();
+        let assigning = jd_assigning("arm-3", true);
+        let (url, requests) = fake_job_dispatcher_routing(move |req: &str| {
+            if req.starts_with("POST /dispatch ") {
+                let _ = dispatching.send(());
+                thread::sleep(std::time::Duration::from_millis(700));
+            }
+            assigning(req)
+        });
+        let port = start_test_server_with_job_dispatcher(Some(url));
+        post(port, "/missions", r#"{"id":"m1"}"#);
+        let caller = thread::spawn(move || post(port, "/missions/m1/auto-dispatch", ""));
+        reached
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the dispatch pass is asked for");
+        assert_eq!(post(port, "/estop", "{}").0, 200);
+        let (status, body) = caller.join().unwrap();
+        assert_eq!(status, 423, "{body}");
+        assert!(!get(port, "/missions/m1").1.contains("arm-3"));
+        let seen: Vec<String> = requests.try_iter().collect();
+        assert!(
+            seen.iter().any(|r| r.starts_with("POST /jobs/requeue")),
+            "{seen:?}"
+        );
     }
 }
