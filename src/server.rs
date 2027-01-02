@@ -684,11 +684,11 @@ fn failing_check(state: &AppState) -> Option<&'static str> {
     if state.registry.is_poisoned() {
         return Some("registry");
     }
+    // never waits: health is answered while another request holds the registry
     if state
         .registry
-        .lock()
-        .map(|reg| reg.persist_failed())
-        .unwrap_or(true)
+        .try_lock()
+        .is_ok_and(|reg| reg.persist_failed())
     {
         return Some("registry_storage");
     }
