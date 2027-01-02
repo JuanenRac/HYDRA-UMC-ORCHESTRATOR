@@ -19,7 +19,7 @@ All notable changes to this project are documented here.
 - A signed assignment that arrives during the stop can be sent again after the release.
 - With only an administrator token, the stop can be engaged without a credential; releasing still needs it.
 - Posting a plan again no longer sends its finished stages to the job-dispatcher.
-- `/health` answers `503` and names the fault when the registry is unusable or cannot be written; `POST /missions` says whether it was saved.
+- `/health` names the fault when the registry is unusable (`503`) or cannot be written; `POST /missions` says whether it was saved.
 - The state of the stop is flushed to disk, and its status says whether it was saved.
 - Mission lists are written with the registry free.
 - A warning at start when the stop is not forwarded to the server.

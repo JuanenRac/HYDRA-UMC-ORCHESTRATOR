@@ -108,7 +108,7 @@ Real routes (`src/server.rs`'s own dispatch table):
 | `POST` | `/events/job-dispatcher` | A signed event of the job-dispatcher (only with the `job_events` section of the configuration file; otherwise `404`) |
 | `GET` | `/nodes/:node/jobs` | `{"node": ..., "jobs": [{"id", "status", "attempt"}]}`: the jobs JOB-DISPATCHER holds for that robot, read with `GET /jobs?robot=` (read-only; `503` with no dispatcher configured, `502` when it cannot be asked) |
 | `GET` | `/stats` | `{"missionCount": ..., "missionsByState": {...}, "pendingRemoteCloses": n, "oldestPendingCloseAgeSeconds": n or null, "jobDispatcherUrl": ..., "jobDispatcher": {"lastOkAtMs": ..., "lastError": ..., "lastErrorAtMs": ...}}` |
-| `GET` | `/health` | `{"status": "ok", "name": "HYDRA-UMC-ORCHESTRATOR", "version": ...}`; the only route that never asks for the token, so a watchdog can probe it; `503` with `"status": "degraded"` and the name in `"failing"` while the mission registry is unusable (`registry`) or cannot be written (`registry_storage`) |
+| `GET` | `/health` | `{"status": "ok", "name": "HYDRA-UMC-ORCHESTRATOR", "version": ...}`; the only route that never asks for the token, so a watchdog can probe it; `"status": "degraded"` with the name in `"failing"`: `503` while the mission registry is unusable (`registry`), `200` while it cannot be written (`registry_storage`, the service still works) |
 
 #### Access and fencing
 
@@ -168,7 +168,7 @@ watching the exit code can tell a crash apart from a clean shutdown.
 `hydra-umc-orchestrator standby --primary-url URL [--primary-token TOKEN] [--primary-name NAME] [--misses N] [--interval-s SECONDS] [--data-dir DIR] [--dispatcher-url URL] [--dispatcher-token TOKEN]`
 
 A second orchestrator that watches the first one and takes its registry over when the first goes silent. Nothing is served and nothing is dispatched: every `--interval-s` seconds
-(5 by default, 1 to 3600) it asks `GET /health` of the primary (any 2xx answer, or a `503`, counts as alive) and, when it is alive, keeps the newest readable copy of `GET /replica?owner=NAME`
+(5 by default, 1 to 3600) it asks `GET /health` of the primary (any 2xx answer counts as alive) and, when it is alive, keeps the newest readable copy of `GET /replica?owner=NAME`
 (`--primary-name`, the `--orchestrator-name` of the primary, `orchestrator` by default; a plain name of letters, digits and `- _ .`). The token is `--primary-token` or the
 `ORCHESTRATOR_PRIMARY_TOKEN` environment variable (the environment keeps it out of the process list); without one no `Authorization` header is sent. Any answer resets the count of
 silent rounds, so a primary that flaps is not replaced. After `--misses` silent rounds in a row (3 by default, 1 to 1000) the standby takes the copy into the registry of `--data-dir`

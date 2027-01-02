@@ -534,7 +534,12 @@ fn answer(request: tiny_http::Request, address: &tiny_http::ListenAddr, state: &
             let failing = failing_check(state);
             write_json(
                 request,
-                if failing.is_some() { 503 } else { 200 },
+                // a registry that cannot be written still dispatches: 503 would make a standby take over and dispatch too
+                if failing == Some("registry") {
+                    503
+                } else {
+                    200
+                },
                 &json!({
                     "status": if failing.is_some() { "degraded" } else { "ok" },
                     "failing": failing,

@@ -147,7 +147,7 @@ impl Standby {
     }
 }
 
-/// The primary orchestrator over HTTP: it is alive when `GET /health` answers 2xx or `503` (running but degraded), and its records are those of `GET /replica?owner=NAME`.
+/// The primary orchestrator over HTTP: it is alive when `GET /health` answers 2xx, and its records are those of `GET /replica?owner=NAME`.
 /// The token, when there is one, goes as `Authorization: Bearer` on both calls.
 pub struct HttpPeer {
     base: String,
@@ -181,11 +181,7 @@ impl HttpPeer {
 
 impl Peer for HttpPeer {
     fn alive(&mut self) -> bool {
-        // 503 is a primary that runs and reports a fault: taking over then would leave two of them dispatching
-        matches!(
-            self.get("/health").call(),
-            Ok(_) | Err(http::Error::Status(503, _))
-        )
+        self.get("/health").call().is_ok()
     }
 
     fn records(&mut self) -> Result<Vec<ReplicaRecord>, String> {
