@@ -590,6 +590,8 @@ fn first_schema_version() -> u32 {
 pub struct MissionRegistry {
     missions: BTreeMap<String, Mission>,
     path: Option<PathBuf>,
+    /// The last write of the registry failed: what is in memory is not on disk.
+    persist_failed: std::sync::atomic::AtomicBool,
 }
 
 impl MissionRegistry {
@@ -597,6 +599,7 @@ impl MissionRegistry {
         MissionRegistry {
             missions: BTreeMap::new(),
             path: None,
+            persist_failed: Default::default(),
         }
     }
 
@@ -622,6 +625,7 @@ impl MissionRegistry {
                 return Ok(MissionRegistry {
                     missions: BTreeMap::new(),
                     path: Some(path),
+                    persist_failed: Default::default(),
                 });
             }
             Err(e) => return Err(e),
@@ -656,6 +660,7 @@ impl MissionRegistry {
         Ok(MissionRegistry {
             missions,
             path: Some(path),
+            persist_failed: Default::default(),
         })
     }
 
@@ -679,6 +684,8 @@ impl MissionRegistry {
             }
             durable_replace(&tmp_path, path, json.as_bytes())
         })();
+        self.persist_failed
+            .store(result.is_err(), std::sync::atomic::Ordering::SeqCst);
         if let Err(e) = result {
             crate::log_line!(
                 "could not persist mission registry at {}: {e}",
@@ -781,6 +788,11 @@ impl MissionRegistry {
     /// entirely, so it cannot persist itself). A no-op for a pure
     /// in-memory registry (`new()`, no `path`) - existing callers that
     /// never load from a path pay nothing for this.
+    pub fn persist_failed(&self) -> bool {
+        self.persist_failed
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn persist(&self) {
         self.persist_or_warn();
     }
@@ -1415,6 +1427,21 @@ mod tests {
                 reported: "node-a".to_string()
             })
         );
+    }
+
+    #[test]
+    fn a_registry_that_cannot_be_written_says_so() {
+        let dir = std::env::temp_dir().join(format!("orchestrator-unsaved-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("not-a-folder");
+        fs::write(&blocker, b"x").unwrap();
+        let mut reg = MissionRegistry::load(dir.join("missions.json")).unwrap();
+        reg.persist();
+        assert!(!reg.persist_failed());
+        reg.path = Some(blocker.join("missions.json"));
+        reg.persist();
+        assert!(reg.persist_failed());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -177,15 +177,20 @@ pub fn build(
     };
     if let Some(section) = &file.estop {
         if let Some(url) = &section.server_url {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err("estop.server_url must start with http:// or https://".into());
+            if !url.starts_with("http://") {
+                return Err(
+                    "estop.server_url must start with http:// (https is not supported)".into(),
+                );
             }
             estop.server_url = Some(url.clone());
         }
         estop.server_token = env_value(&section.server_token_env)?;
         if let Some(url) = &section.hold_dispatcher_url {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err("estop.hold_dispatcher_url must start with http:// or https://".into());
+            if !url.starts_with("http://") {
+                return Err(
+                    "estop.hold_dispatcher_url must start with http:// (https is not supported)"
+                        .into(),
+                );
             }
             estop.hold_url = Some(url.clone());
         }
