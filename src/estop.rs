@@ -103,6 +103,7 @@ struct Latch {
 }
 
 pub struct Estop {
+    save_failed: AtomicBool,
     engaged: AtomicBool,
     latch: Mutex<Latch>,
     cfg: EstopConfig,
@@ -168,6 +169,7 @@ impl Estop {
             );
         }
         Estop {
+            save_failed: AtomicBool::new(false),
             engaged: AtomicBool::new(latch.engaged),
             latch: Mutex::new(latch),
             cfg,
@@ -194,7 +196,8 @@ impl Estop {
         };
         let text = serde_json::to_string(latch).unwrap_or_default();
         let tmp = path.with_extension("tmp");
-        let result = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path));
+        let result = crate::mission::durable_replace(&tmp, path, text.as_bytes());
+        self.save_failed.store(result.is_err(), Ordering::SeqCst);
         if let Err(e) = result {
             crate::log_line!(
                 "could not save the state of the global stop to {}: {e}",
@@ -233,6 +236,7 @@ impl Estop {
             "server_confirmed": latch.server_confirmed,
             "server_configured": self.cfg.server_url.is_some(),
             "server_retry": self.retries_server(),
+            "saved": !self.save_failed.load(Ordering::SeqCst),
             "triggers": latch.triggers,
         });
         if self.cfg.hold_url.is_some() {

@@ -60,9 +60,9 @@ pub fn build(section: &CameraSection) -> Result<CameraConfig, String> {
     let key = "grasp_verification.camera";
     let mut robots = BTreeMap::new();
     for (robot, url) in section.robots.clone().unwrap_or_default() {
-        if !is_plain_name(&robot) || !(url.starts_with("http://") || url.starts_with("https://")) {
+        if !is_plain_name(&robot) || !url.starts_with("http://") {
             return Err(format!(
-                "{key}.robots: every entry is a robot id (A-Z a-z 0-9 _ . -) and an http:// or https:// address"
+                "{key}.robots: every entry is a robot id (A-Z a-z 0-9 _ . -) and an http:// address (https is not supported)"
             ));
         }
         robots.insert(robot, url.trim_end_matches('/').to_string());

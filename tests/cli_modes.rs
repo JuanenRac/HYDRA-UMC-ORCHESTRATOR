@@ -167,7 +167,7 @@ fn standby_refuses_bad_options_with_a_nonzero_exit() {
     assert_fatal(&["standby"], "--primary-url is required", &dir);
     assert_fatal(
         &["standby", "--primary-url", "ftp://primary"],
-        "must start with http:// or https://",
+        "must start with http://",
         &dir,
     );
     assert_fatal(

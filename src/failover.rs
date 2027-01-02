@@ -331,9 +331,9 @@ impl StandbyOptions {
         let url = flag("--primary-url")
             .filter(|u| !u.is_empty())
             .ok_or("--primary-url is required (the address of the primary orchestrator)")?;
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        if !url.starts_with("http://") {
             return Err(format!(
-                "--primary-url must start with http:// or https://, not {url:?}"
+                "--primary-url must start with http:// (https is not supported), not {url:?}"
             ));
         }
         let misses = match flag("--misses") {
@@ -369,9 +369,9 @@ impl StandbyOptions {
             .filter(|t| !t.is_empty());
         let dispatcher_url = flag("--dispatcher-url").filter(|u| !u.is_empty());
         if let Some(u) = &dispatcher_url {
-            if !(u.starts_with("http://") || u.starts_with("https://")) {
+            if !u.starts_with("http://") {
                 return Err(format!(
-                    "--dispatcher-url must start with http:// or https://, not {u:?}"
+                    "--dispatcher-url must start with http:// (https is not supported), not {u:?}"
                 ));
             }
         }
@@ -842,9 +842,9 @@ mod tests {
         assert!(options(&[("--primary-url", "")], &[]).is_err());
         for bad in ["ftp://x", "10.0.0.2:8114", "ws://x"] {
             let error = options(&[("--primary-url", bad)], &[]).unwrap_err();
-            assert!(error.contains("http:// or https://"), "{error}");
+            assert!(error.contains("must start with http://"), "{error}");
         }
-        assert!(options(&[("--primary-url", "https://primary.local")], &[]).is_ok());
+        assert!(options(&[("--primary-url", "https://primary.local")], &[]).is_err());
     }
 
     #[test]

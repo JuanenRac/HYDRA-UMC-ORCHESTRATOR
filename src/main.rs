@@ -169,6 +169,12 @@ fn run_serve(args: &[String]) -> bool {
     let port = find_flag(args, "--port").unwrap_or_else(|| "8114".to_string());
     let bind_addr = format!("{addr}:{port}");
     let job_dispatcher_url = find_flag(args, "--job-dispatcher-url");
+    if let Some(url) = job_dispatcher_url.as_deref() {
+        if url.starts_with("https://") {
+            crate::log_line!("fatal: --job-dispatcher-url must start with http:// (https is not supported), not {url:?}");
+            return false;
+        }
+    }
     // The API that dispatches, completes and fails the missions of the
     // fleet: on a network address it needs a token. The environment
     // variable is the way to give it, a command-line value shows up in the
@@ -202,9 +208,9 @@ fn run_serve(args: &[String]) -> bool {
     let swarm_push = match find_flag(args, "--swarm-sync-url").filter(|u| !u.is_empty()) {
         None => None,
         Some(url) => {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
+            if !url.starts_with("http://") {
                 crate::log_line!(
-                    "fatal: --swarm-sync-url must start with http:// or https://, not {url:?}"
+                    "fatal: --swarm-sync-url must start with http:// (https is not supported), not {url:?}"
                 );
                 return false;
             }
@@ -390,6 +396,9 @@ fn run_serve(args: &[String]) -> bool {
             );
             crate::log_line!("POST /nodes/:node/recover, GET /stats, GET /health");
             crate::log_line!("POST /estop (the global stop, always available), GET /estop, POST /estop/release (administrator)");
+            if estop_config.server_url.is_none() {
+                crate::log_line!("warning: estop.server_url is not set - the stop only blocks dispatching here and is not forwarded to HYDRA-UMC-SERVER");
+            }
             if job_events_config.is_some() {
                 crate::log_line!(
                     "POST /events/job-dispatcher accepts the signed events of job-dispatcher"

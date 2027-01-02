@@ -108,7 +108,7 @@ Real routes (`src/server.rs`'s own dispatch table):
 | `POST` | `/events/job-dispatcher` | A signed event of the job-dispatcher (only with the `job_events` section of the configuration file; otherwise `404`) |
 | `GET` | `/nodes/:node/jobs` | `{"node": ..., "jobs": [{"id", "status", "attempt"}]}`: the jobs JOB-DISPATCHER holds for that robot, read with `GET /jobs?robot=` (read-only; `503` with no dispatcher configured, `502` when it cannot be asked) |
 | `GET` | `/stats` | `{"missionCount": ..., "missionsByState": {...}, "pendingRemoteCloses": n, "oldestPendingCloseAgeSeconds": n or null, "jobDispatcherUrl": ..., "jobDispatcher": {"lastOkAtMs": ..., "lastError": ..., "lastErrorAtMs": ...}}` |
-| `GET` | `/health` | `{"status": "ok", "name": "HYDRA-UMC-ORCHESTRATOR", "version": ...}`; the only route that never asks for the token, so a watchdog can probe it |
+| `GET` | `/health` | `{"status": "ok", "name": "HYDRA-UMC-ORCHESTRATOR", "version": ...}`; the only route that never asks for the token, so a watchdog can probe it; `"status": "degraded"` with the name in `"failing"`: `503` while the mission registry is unusable (`registry`), `200` while it cannot be written (`registry_storage`, the service still works) |
 
 #### Access and fencing
 
@@ -176,11 +176,11 @@ silent rounds, so a primary that flaps is not replaced. After `--misses` silent 
 `serve` on the same data directory. A mission the registry already holds is never overwritten.
 
 Without `--dispatcher-url` no proof of a stop is gathered: every mission that was in flight on the primary is kept as `Unknown` and is not dispatched a second time while it may
-still be running; only the missions that were still queued are adopted as they were. With `--dispatcher-url` (an `http://` or `https://` address; the token is `--dispatcher-token` or
+still be running; only the missions that were still queued are adopted as they were. With `--dispatcher-url` (an `http://` address; the token is `--dispatcher-token` or
 `ORCHESTRATOR_DISPATCHER_TOKEN`) the standby reads `GET /jobs/stop-acks` of the job-dispatcher once, at the takeover, and a mission in flight goes back to pending with a newer attempt only
 when that list holds the acknowledgement of the same robot, the same job name and the same attempt; the list exists only when the dispatcher runs with `replan.persist_stop_acks`, and a list
 that cannot be read proves nothing. An option that cannot be used (no `--primary-url`, an
-address that does not start with `http://` or `https://`, a limit out of range, a name that is not plain, a registry file that cannot be read) is `fatal:` with exit status 1.
+address that does not start with `http://` (`https://` is not supported, here or in any other address of this service), a limit out of range, a name that is not plain, a registry file that cannot be read) is `fatal:` with exit status 1.
 
 A mission left `Unknown` by a restart or a takeover is settled by `serve`. With `--job-dispatcher-url` the dispatcher is asked who holds its job: a job assigned to a robot gives
 the mission back to that robot, a finished or cancelled job closes it, and a job nobody holds goes back to pending; a mission a takeover could not prove stopped is never requeued

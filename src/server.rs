@@ -530,15 +530,24 @@ fn answer(request: tiny_http::Request, address: &tiny_http::ListenAddr, state: &
     }
 
     match (method.clone(), parts.as_slice()) {
-        (Method::Get, ["health"]) => write_json(
-            request,
-            200,
-            &json!({
-                "status": "ok",
-                "name": "HYDRA-UMC-ORCHESTRATOR",
-                "version": env!("CARGO_PKG_VERSION"),
-            }),
-        ),
+        (Method::Get, ["health"]) => {
+            let failing = failing_check(state);
+            write_json(
+                request,
+                // a registry that cannot be written still dispatches: 503 would make a standby take over and dispatch too
+                if failing == Some("registry") {
+                    503
+                } else {
+                    200
+                },
+                &json!({
+                    "status": if failing.is_some() { "degraded" } else { "ok" },
+                    "failing": failing,
+                    "name": "HYDRA-UMC-ORCHESTRATOR",
+                    "version": env!("CARGO_PKG_VERSION"),
+                }),
+            )
+        }
         (Method::Get, ["missions"]) => handle_list(request, state, &url),
         (Method::Get, ["missions", id]) => handle_get(request, state, id),
         (Method::Post, ["missions"]) => {
@@ -649,6 +658,10 @@ fn estop_role(request: &tiny_http::Request, state: &AppState) -> Option<Role> {
             Role::Admin
         });
     }
+    // With only an administrator token the mission routes are open, so stopping is open too; releasing is not.
+    if state.identity_key.is_none() && state.token.is_none() && given.is_empty() {
+        return Some(Role::Operator);
+    }
     None
 }
 
@@ -669,6 +682,22 @@ fn moving_missions(state: &AppState) -> Option<Vec<String>> {
             .map(|m| m.id.clone())
             .collect(),
     )
+}
+
+/// What keeps this service from doing its work, if anything.
+fn failing_check(state: &AppState) -> Option<&'static str> {
+    if state.registry.is_poisoned() {
+        return Some("registry");
+    }
+    // never waits: health is answered while another request holds the registry
+    if state
+        .registry
+        .try_lock()
+        .is_ok_and(|reg| reg.persist_failed())
+    {
+        return Some("registry_storage");
+    }
+    None
 }
 
 /// GET /estop (state), POST /estop (engage; an operator or an administrator, no confirmation) and POST /estop/release (administrator only).
@@ -773,6 +802,15 @@ fn handle_job_event(request: tiny_http::Request, state: &AppState, raw: &str) {
         );
         return;
     }
+    // The stop is looked at before the event is noted as seen: sent again after the release, it is still new.
+    if state.estop.engaged() {
+        write_json(
+            request,
+            200,
+            &json!({"applied": false, "reason": "the global stop is engaged"}),
+        );
+        return;
+    }
     if !state
         .job_events_seen
         .lock()
@@ -783,14 +821,6 @@ fn handle_job_event(request: tiny_http::Request, state: &AppState, raw: &str) {
             request,
             200,
             &json!({"applied": false, "reason": "this event was already taken"}),
-        );
-        return;
-    }
-    if state.estop.engaged() {
-        write_json(
-            request,
-            200,
-            &json!({"applied": false, "reason": "the global stop is engaged"}),
         );
         return;
     }
@@ -984,7 +1014,7 @@ fn handle_add(request: tiny_http::Request, state: &AppState, raw: &str) {
         depends_on: req.depends_on,
     };
 
-    let (mission_snapshot, spec) = {
+    let (mission_snapshot, spec, persisted) = {
         let mut reg = state.registry.lock().unwrap();
         // A repeated POST of a mission that already ended must not be sent
         // to Job-Dispatcher again: a resubmission of a failed job there
@@ -1005,7 +1035,7 @@ fn handle_add(request: tiny_http::Request, state: &AppState, raw: &str) {
         let snapshot = serde_json::to_value(&*mission).unwrap();
         let spec = mission.spec.clone();
         reg.persist();
-        (snapshot, spec)
+        (snapshot, spec, !reg.persist_failed())
     };
     // Real, deliberate second half of the "full chain": every mission
     // this Orchestrator now knows about is also submitted as a real job
@@ -1023,7 +1053,7 @@ fn handle_add(request: tiny_http::Request, state: &AppState, raw: &str) {
     write_json(
         request,
         200,
-        &json!({"mission": mission_snapshot, "jobDispatcher": job_submission}),
+        &json!({"mission": mission_snapshot, "jobDispatcher": job_submission, "persisted": persisted}),
     );
 }
 
@@ -1080,7 +1110,10 @@ fn handle_plan_add(request: tiny_http::Request, state: &AppState, raw: &str) {
             };
             let id = crate::plan::stage_mission_id(&plan_request.id, &stage.id);
             let mission = reg.add_stage(id.clone(), spec, &plan_request.id);
-            specs.push((id, mission.spec.clone()));
+            // a finished stage is not sent again: the dispatcher would put a failed or cancelled job back in its queue
+            if !mission.is_terminal() {
+                specs.push((id, mission.spec.clone()));
+            }
         }
         reg.persist();
     }
@@ -1266,13 +1299,22 @@ fn handle_list(request: tiny_http::Request, state: &AppState, url: &str) {
         .skip(offset)
         .take(limit)
         .collect();
-    write_json(request, 200, &json!({"missions": missions}));
+    // the answer is written with the registry free: a slow reader must not hold it
+    let body = json!({"missions": missions});
+    drop(missions);
+    drop(reg);
+    write_json(request, 200, &body);
 }
 
 fn handle_get(request: tiny_http::Request, state: &AppState, id: &str) {
-    let reg = state.registry.lock().unwrap();
-    match reg.get(id) {
-        Some(m) => write_json(request, 200, &serde_json::to_value(m).unwrap()),
+    let found = state
+        .registry
+        .lock()
+        .unwrap()
+        .get(id)
+        .map(|m| serde_json::to_value(m).unwrap());
+    match found {
+        Some(m) => write_json(request, 200, &m),
         None => write_json(
             request,
             404,
@@ -1522,6 +1564,30 @@ fn handle_auto_dispatch(request: tiny_http::Request, state: &AppState, id: &str)
     let mut to_release: Vec<(String, bool)> = Vec::new();
     {
         let mut reg = state.registry.lock().unwrap();
+        // a stop engaged while the network was waited for: nothing is applied and what was assigned is handed back
+        if state.estop.engaged() {
+            let held: Vec<_> = assignments
+                .iter()
+                .filter_map(|a| {
+                    let mission = reg.get(&a.job_id)?;
+                    Some((a.job_id.clone(), a.robot_id.clone(), mission.spec.clone()))
+                })
+                .collect();
+            drop(reg);
+            for (job_id, robot, spec) in held {
+                if let Err(e) = job_dispatcher::requeue_job(base_url, &job_id, &robot, &spec) {
+                    crate::log_line!(
+                        "could not hand back job {job_id} assigned while the stop came: {e}"
+                    );
+                }
+            }
+            write_json(
+                request,
+                423,
+                &json!({"error": "the global stop is engaged: nothing is dispatched or started until an administrator releases it", "estop": true}),
+            );
+            return;
+        }
         for assignment in &assignments {
             let Some(mission) = reg.get_mut(&assignment.job_id) else {
                 continue; // not one of THIS orchestrator's own missions - nothing local to reconcile
@@ -1560,7 +1626,7 @@ fn handle_auto_dispatch(request: tiny_http::Request, state: &AppState, id: &str)
     if result_for_caller.is_none() {
         if let Ok(crate::mission::JobHold::Held(robot)) = job_dispatcher::job_hold(base_url, id) {
             let mut reg = state.registry.lock().unwrap();
-            if let Some(mission) = reg.get_mut(id) {
+            if let Some(mission) = reg.get_mut(id).filter(|_| !state.estop.engaged()) {
                 if mission.dispatch(robot).is_ok() {
                     result_for_caller = Some(Ok(serde_json::to_value(&*mission).unwrap()));
                     reg.persist();
@@ -1635,6 +1701,16 @@ fn handle_start(request: tiny_http::Request, state: &AppState, id: &str, raw: &s
         }
     };
     let mut reg = state.registry.lock().unwrap();
+    // again with the registry held: a stop may have come while this request waited for it
+    if state.estop.engaged() {
+        drop(reg);
+        write_json(
+            request,
+            423,
+            &json!({"error": "the global stop is engaged: nothing is dispatched or started until an administrator releases it", "estop": true}),
+        );
+        return;
+    }
     let Some(mission) = reg.get_mut(id) else {
         write_json(
             request,
@@ -4546,6 +4622,17 @@ mod tests {
     }
 
     #[test]
+    fn with_only_an_administrator_token_anyone_may_stop_and_only_it_releases() {
+        let port = start_test_server_with(None, estop_options(None, Some("adm1n")));
+        assert_eq!(post(port, "/estop", "{}").0, 200);
+        assert_eq!(post(port, "/estop/release", "{}").0, 403);
+        assert_eq!(
+            request_with_auth(port, "POST", "/estop/release", "{}", Some("adm1n")).0,
+            200
+        );
+    }
+
+    #[test]
     fn the_stop_blocks_dispatch_and_start_but_not_closing() {
         let port = start_test_server();
         post(port, "/missions", r#"{"id":"m1"}"#);
@@ -4772,6 +4859,44 @@ mod tests {
         assert!(
             answer.contains("\"applied\":false") && answer.contains("stop"),
             "{answer}"
+        );
+        // it was not taken as seen: sent again after the release, it applies
+        request_with_auth(port, "POST", "/estop/release", "{}", Some("api-token"));
+        let (_, answer) = request_with_headers(
+            port,
+            "POST",
+            "/events/job-dispatcher",
+            body,
+            &[("X-Hydra-Timestamp", &ts), ("X-Hydra-Signature", &sig)],
+        );
+        assert!(answer.contains("\"applied\":true"), "{answer}");
+    }
+
+    #[test]
+    fn a_stop_that_comes_during_a_dispatch_pass_hands_the_assignment_back() {
+        let (dispatching, reached) = std::sync::mpsc::channel();
+        let assigning = jd_assigning("arm-3", true);
+        let (url, requests) = fake_job_dispatcher_routing(move |req: &str| {
+            if req.starts_with("POST /dispatch ") {
+                let _ = dispatching.send(());
+                thread::sleep(std::time::Duration::from_millis(700));
+            }
+            assigning(req)
+        });
+        let port = start_test_server_with_job_dispatcher(Some(url));
+        post(port, "/missions", r#"{"id":"m1"}"#);
+        let caller = thread::spawn(move || post(port, "/missions/m1/auto-dispatch", ""));
+        reached
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the dispatch pass is asked for");
+        assert_eq!(post(port, "/estop", "{}").0, 200);
+        let (status, body) = caller.join().unwrap();
+        assert_eq!(status, 423, "{body}");
+        assert!(!get(port, "/missions/m1").1.contains("arm-3"));
+        let seen: Vec<String> = requests.try_iter().collect();
+        assert!(
+            seen.iter().any(|r| r.starts_with("POST /jobs/requeue")),
+            "{seen:?}"
         );
     }
 }

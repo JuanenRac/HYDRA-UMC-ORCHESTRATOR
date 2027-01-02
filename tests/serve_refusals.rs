@@ -62,7 +62,7 @@ fn an_identity_key_file_that_cannot_be_used_stops_the_start() {
 fn the_replication_to_swarm_sync_refuses_an_address_an_interval_and_a_name_it_cannot_use() {
     assert_fatal(
         &["--swarm-sync-url", "ftp://10.0.0.7:8112"],
-        "--swarm-sync-url must start with http:// or https://",
+        "--swarm-sync-url must start with http://",
     );
     for interval in ["0", "3601", "often"] {
         assert_fatal(

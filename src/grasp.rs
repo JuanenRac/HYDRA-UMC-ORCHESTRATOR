@@ -103,9 +103,9 @@ fn base_url(key: &str, value: &Option<String>) -> Result<String, String> {
     let url = value
         .as_deref()
         .ok_or_else(|| format!("grasp_verification.{key} is required when enabled"))?;
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    if !url.starts_with("http://") {
         return Err(format!(
-            "grasp_verification.{key} must start with http:// or https://"
+            "grasp_verification.{key} must start with http:// (https is not supported)"
         ));
     }
     Ok(url.trim_end_matches('/').to_string())
@@ -563,7 +563,7 @@ mod tests {
 
     #[test]
     fn a_configuration_that_cannot_work_stops_the_start() {
-        assert!(refused(section("ftp://host")).contains("must start with http:// or https://"));
+        assert!(refused(section("ftp://host")).contains("must start with http://"));
         let mut missing = section("http://host:1");
         missing.planner_url = None;
         assert!(refused(missing).contains("planner_url is required"));
